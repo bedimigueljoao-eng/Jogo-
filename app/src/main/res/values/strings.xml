@@ -1,0 +1,82 @@
+<resources>
+    <string name="app_name">Drone Hunter AR</string>
+
+    <!-- Permissão de Câmara -->
+    <string name="camera_permission_title">ACESSO À CÂMARA</string>
+    <string name="camera_permission_message">Drone Hunter AR usa a câmara traseira e os sensores de movimento para projetar drones hostis no espaço 360° à tua volta.</string>
+    <string name="camera_permission_denied_message">Permissão de câmara recusada. Concede acesso para ativar o visor tático de realidade aumentada.</string>
+    <string name="camera_permission_grant_button">PERMITIR CÂMARA</string>
+    <string name="camera_permission_retry_button">PEDIR NOVAMENTE</string>
+    <string name="camera_permission_settings_button">ABRIR DEFINIÇÕES</string>
+    <string name="camera_fallback_notice">MODO TÁTICO OFFLINE</string>
+
+    <!-- Ecrã Inicial -->
+    <string name="game_title_top">DRONE HUNTER</string>
+    <string name="game_title_ar">AR</string>
+    <string name="game_subtitle">SISTEMA DE INTERCEÇÃO TÁTICA 360°</string>
+    <string name="high_score_label">RECORDE</string>
+    <string name="play_button">JOGAR</string>
+    <string name="sensor_ready_label">GIROSCÓPIO ATIVO</string>
+    <string name="sensor_fallback_label">MODO ACELERÓMETRO</string>
+
+    <!-- HUD de Jogo -->
+    <string name="hud_score_label">PONTOS</string>
+    <string name="hud_wave_label">ONDA</string>
+    <string name="hud_shield_label">ESCUDO</string>
+    <string name="hud_ammo_label">MUNIÇÃO</string>
+    <string name="hud_reloading">A RECARREGAR</string>
+    <string name="hud_lock_on">ALVO NA MIRA</string>
+    <string name="hud_radar_label">RADAR</string>
+    <string name="hud_drones_left">ALVOS: %1$d</string>
+    <string name="hud_fire_desc">Disparar laser</string>
+    <string name="hud_reload_desc">Recarregar arma</string>
+    <string name="hud_sound_on_desc">Silenciar som</string>
+    <string name="hud_sound_off_desc">Ativar som</string>
+    <string name="hud_recenter_desc">Recentralizar mira</string>
+    <string name="wave_banner_title">ONDA %1$d</string>
+    <string name="wave_banner_subtitle">AMEAÇAS DETETADAS: %1$d</string>
+    <string name="wave_cleared_title">ONDA LIMPA</string>
+
+    <!-- Game Over -->
+    <string name="game_over_title">FIM DE MISSÃO</string>
+    <string name="game_over_subtitle">ESCUDO COMPROMETIDO</string>
+    <string name="final_score_label">PONTUAÇÃO FINAL</string>
+    <string name="wave_reached_label">ONDA ALCANÇADA</string>
+    <string name="drones_destroyed_label">DRONES ABATIDOS</string>
+    <string name="new_record_badge">NOVO RECORDE</string>
+    <string name="play_again_button">JOGAR NOVAMENTE</string>
+    <string name="menu_button">MENU</string>
+
+    <!-- Legenda de Drones e Guerreiros -->
+    <string name="drone_scout_name">SCOUT</string>
+    <string name="drone_scout_info">100 PTS · 1 TIRO</string>
+    <string name="drone_assault_name">ASSAULT</string>
+    <string name="drone_assault_info">200 PTS · LASER</string>
+    <string name="drone_heavy_name">HEAVY</string>
+    <string name="drone_heavy_info">350 PTS · 3 TIROS</string>
+    <string name="unit_bandit_name">BANDIDO</string>
+    <string name="unit_bandit_info">250 PTS · RIFLE</string>
+    <string name="unit_warrior_name">GUERREIRO</string>
+    <string name="unit_warrior_info">400 PTS · 3 TIROS</string>
+
+    <!-- Colocação no Espaço Real & Fronteira -->
+    <string name="hud_deploy_button">COLOCAR</string>
+    <string name="hud_deploy_done">JOGAR</string>
+    <string name="hud_deploy_hint">TOCA NO TEU ESPAÇO PARA POSICIONAR</string>
+    <string name="hud_deploy_portal">PORTAL</string>
+    <string name="hud_deploy_drone">DRONE</string>
+    <string name="hud_deploy_bandit">BANDIDO</string>
+    <string name="hud_deploy_warrior">GUERREIRO</string>
+    <string name="hud_frontier_badge">FRONTEIRA %1$d</string>
+    <string name="hud_anchors_count">BASES: %1$d</string>
+    <string name="frontier_expanded_title">FRONTEIRA EXPANDIDA</string>
+    <string name="frontier_expanded_subtitle">MAIS DRONES E GUERREIROS NO TEU ESPAÇO</string>
+    <string name="expand_frontier_button">EXPANDIR</string>
+    <string name="hud_deploy_desc">Posicionar drones e bandidos no ambiente</string>
+    <string name="hud_expand_desc">Expandir fronteira de combate</string>
+    <string name="hud_clear_room_hint">CÂMARA AO VIVO ATIVA</string>
+
+    <!-- Descrições de acessibilidade -->
+    <string name="radar_content_desc">Radar tático indicando a direção dos drones e guerreiros</string>
+    <string name="crosshair_content_desc">Mira central tática</string>
+</resources>

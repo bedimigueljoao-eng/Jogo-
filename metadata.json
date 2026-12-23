@@ -1,0 +1,6 @@
+{
+  "name": "Drone Hunter AR",
+  "description": "Jogo de tiro em realidade aumentada com CameraX, rastreamento 360 graus por sensores, ondas progressivas de drones e HUD tatico futurista.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
