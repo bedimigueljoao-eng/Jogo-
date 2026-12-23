@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.GameAudioAndHaptics
 import com.example.data.ScoreRepository
+import com.example.location.GpsLocationTracker
 import com.example.sensor.OrientationTracker
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,6 +19,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val scoreRepository = ScoreRepository(application)
     private val audioAndHaptics = GameAudioAndHaptics(application)
     private val orientationTracker = OrientationTracker(application)
+    private val gpsTracker = GpsLocationTracker(application)
     private val engine = GameEngine(scoreRepository, audioAndHaptics)
 
     private val _uiState = MutableStateFlow(
@@ -32,20 +34,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         startGameLoop()
     }
 
-    fun startSensors() {
+    fun startSensorsAndGps() {
         orientationTracker.start()
+        gpsTracker.start()
     }
 
-    fun stopSensors() {
+    fun stopSensorsAndGps() {
         orientationTracker.stop()
-    }
-
-    fun recenterSensors() {
-        orientationTracker.recenter()
-    }
-
-    fun applyManualPan(deltaYawDeg: Float, deltaPitchDeg: Float) {
-        orientationTracker.applyManualDelta(deltaYawDeg, deltaPitchDeg)
+        gpsTracker.stop()
     }
 
     fun setViewportSize(width: Float, height: Float) {
@@ -53,7 +49,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startGame() {
-        engine.startNewGame(orientationTracker.getCurrentState())
+        engine.startNewGame(orientationTracker.getCurrentState(), gpsTracker.location.value)
     }
 
     fun returnToMenu() {
@@ -72,16 +68,25 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         engine.toggleDeployMode()
     }
 
+    fun setMapExpanded(expanded: Boolean) {
+        engine.setMapExpanded(expanded)
+    }
+
     fun selectDeployType(selection: DeploySelection) {
         engine.selectDeployType(selection)
     }
 
     fun placeAtScreenPoint(screenX: Float, screenY: Float) {
-        engine.placeAtScreenPoint(screenX, screenY, orientationTracker.getCurrentState())
+        engine.placeAtScreenPoint(
+            screenX = screenX,
+            screenY = screenY,
+            orientation = orientationTracker.getCurrentState(),
+            geoFix = gpsTracker.location.value,
+        )
     }
 
     fun expandFrontier() {
-        engine.expandFrontier(orientationTracker.getCurrentState())
+        engine.expandFrontier(orientationTracker.getCurrentState(), gpsTracker.location.value)
     }
 
     fun toggleSound() {
@@ -97,9 +102,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 lastTimeNs = nowNs
 
                 val orientation = orientationTracker.getCurrentState()
-                _uiState.value = engine.step(dt, orientation)
+                val geoFix = gpsTracker.location.value
+                _uiState.value = engine.step(dt, orientation, geoFix)
 
-                // ~60 FPS tick loop decoupled from Activity
                 delay(16L)
             }
         }
@@ -107,6 +112,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         orientationTracker.stop()
+        gpsTracker.stop()
         super.onCleared()
     }
 }

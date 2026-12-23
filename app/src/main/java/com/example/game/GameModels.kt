@@ -19,8 +19,8 @@ enum class DeploySelection {
 enum class DroneType(
     val maxHp: Int,
     val points: Int,
-    val baseSpeedDegPerSec: Float,
-    val approachRate: Float,
+    val orbitMetersPerSec: Float,
+    val approachMetersPerSec: Float,
     val hitRadiusMultiplier: Float,
     val canShoot: Boolean,
     val shootCooldownSec: Float,
@@ -31,9 +31,9 @@ enum class DroneType(
     SCOUT(
         maxHp = 1,
         points = 100,
-        baseSpeedDegPerSec = 25f,
-        approachRate = 0.048f,
-        hitRadiusMultiplier = 1.15f,
+        orbitMetersPerSec = 5.5f,
+        approachMetersPerSec = 2.6f,
+        hitRadiusMultiplier = 1.18f,
         canShoot = false,
         shootCooldownSec = 99f,
         damage = 10,
@@ -42,9 +42,9 @@ enum class DroneType(
     ASSAULT(
         maxHp = 2,
         points = 200,
-        baseSpeedDegPerSec = 17f,
-        approachRate = 0.034f,
-        hitRadiusMultiplier = 1.12f,
+        orbitMetersPerSec = 3.8f,
+        approachMetersPerSec = 1.9f,
+        hitRadiusMultiplier = 1.15f,
         canShoot = true,
         shootCooldownSec = 4.2f,
         damage = 12,
@@ -53,36 +53,36 @@ enum class DroneType(
     HEAVY(
         maxHp = 3,
         points = 350,
-        baseSpeedDegPerSec = 10f,
-        approachRate = 0.024f,
-        hitRadiusMultiplier = 1.18f,
+        orbitMetersPerSec = 2.3f,
+        approachMetersPerSec = 1.3f,
+        hitRadiusMultiplier = 1.22f,
         canShoot = true,
         shootCooldownSec = 5.4f,
         damage = 18,
-        visualScale = 1.30f,
+        visualScale = 1.32f,
     ),
     BANDIT(
         maxHp = 2,
         points = 250,
-        baseSpeedDegPerSec = 14f,
-        approachRate = 0.030f,
-        hitRadiusMultiplier = 1.24f,
+        orbitMetersPerSec = 3.1f,
+        approachMetersPerSec = 1.7f,
+        hitRadiusMultiplier = 1.25f,
         canShoot = true,
         shootCooldownSec = 3.8f,
         damage = 14,
-        visualScale = 1.14f,
+        visualScale = 1.16f,
         isGroundUnit = true,
     ),
     WARRIOR(
         maxHp = 3,
         points = 400,
-        baseSpeedDegPerSec = 11f,
-        approachRate = 0.036f,
-        hitRadiusMultiplier = 1.28f,
+        orbitMetersPerSec = 2.6f,
+        approachMetersPerSec = 2.0f,
+        hitRadiusMultiplier = 1.30f,
         canShoot = true,
         shootCooldownSec = 4.8f,
         damage = 20,
-        visualScale = 1.26f,
+        visualScale = 1.28f,
         isGroundUnit = true,
     ),
 }
@@ -91,8 +91,11 @@ enum class DroneType(
 data class SpawnAnchor(
     val id: Long,
     val label: String,
-    val yawDeg: Float,
-    val pitchDeg: Float,
+    val latitude: Double,
+    val longitude: Double,
+    val elevationDeg: Float,
+    val bearingDeg: Float,      // Computed via Location.bearingTo()
+    val distanceMeters: Float,  // Computed via Location.distanceTo()
     val pulsePhase: Float,
 )
 
@@ -108,17 +111,19 @@ data class ProjectedAnchor(
 data class Drone(
     val id: Long,
     val type: DroneType,
-    val yawDeg: Float,       // -180..180 world angle
-    val pitchDeg: Float,     // world elevation angle anchored in player's real space
-    val distance: Float,     // 0.22f (very close/impact) .. 1.0f (far)
+    val latitude: Double,
+    val longitude: Double,
+    val elevationDeg: Float,    // Vertical angle relative to horizon
+    val bearingDeg: Float,      // True compass bearing 0..360° from player
+    val distanceMeters: Float,  // Live distance in meters (spawned 15..80m)
     val hp: Int,
     val maxHp: Int,
-    val orbitDir: Float,     // -1 or +1
+    val orbitDir: Float,        // -1 or +1
     val bobPhase: Float,
     val rotorAngle: Float,
     val hitFlash: Float = 0f,
     val shootTimer: Float,
-    val chargeRatio: Float = 0f, // 0..1 telegraph before enemy shoots
+    val chargeRatio: Float = 0f,
 )
 
 @Immutable
@@ -161,18 +166,32 @@ data class ProjectedDrone(
     val screenX: Float,
     val screenY: Float,
     val radiusPx: Float,
-    val relativeYawDeg: Float,
-    val relativePitchDeg: Float,
+    val deltaAzimuthDeg: Float,
+    val deltaPitchDeg: Float,
     val isLocked: Boolean,
 )
 
 @Immutable
+data class OffScreenIndicator(
+    val deltaAzimuthDeg: Float,
+    val deltaPitchDeg: Float,
+    val distanceMeters: Float,
+    val type: DroneType,
+    val isCharging: Boolean,
+)
+
+@Immutable
 data class RadarBlip(
-    val relativeYawDeg: Float,
-    val normalizedDistance: Float,
+    val id: Long,
+    val latitude: Double,
+    val longitude: Double,
+    val bearingDeg: Float,
+    val relativeAzimuthDeg: Float,
+    val distanceMeters: Float,
     val type: DroneType,
     val isCharging: Boolean,
     val isAnchor: Boolean = false,
+    val label: String = "",
 )
 
 @Immutable
@@ -186,6 +205,7 @@ data class GameUiState(
     val frontierLevel: Int = 1,
     val isDeployMode: Boolean = false,
     val deploySelection: DeploySelection = DeploySelection.PORTAL,
+    val isMapExpanded: Boolean = false,
     val dronesDestroyed: Int = 0,
     val dronesRemainingInWave: Int = 0,
     val anchorsCount: Int = 0,
@@ -204,12 +224,17 @@ data class GameUiState(
     val waveBannerAlpha: Float = 0f,
     val recoilOffset: Float = 0f,
     val isSoundEnabled: Boolean = true,
-    val trackingSource: TrackingSource = TrackingSource.MANUAL_FALLBACK,
+    val trackingSource: TrackingSource = TrackingSource.UNAVAILABLE,
     val hasHardwareSensor: Boolean = false,
-    val yawDeg: Float = 0f,
-    val pitchDeg: Float = 0f,
+    val azimuthDeg: Float = 0f,     // True compass heading 0..360°
+    val pitchDeg: Float = 0f,       // Camera pitch (-85..85°)
+    val playerLatitude: Double = 0.0,
+    val playerLongitude: Double = 0.0,
+    val gpsAccuracyMeters: Float = 0f,
+    val hasGpsFix: Boolean = false,
     val projectedAnchors: List<ProjectedAnchor> = emptyList(),
     val projectedDrones: List<ProjectedDrone> = emptyList(),
+    val offScreenIndicators: List<OffScreenIndicator> = emptyList(),
     val radarBlips: List<RadarBlip> = emptyList(),
     val particles: List<Particle> = emptyList(),
     val lasers: List<LaserBeam> = emptyList(),
@@ -221,5 +246,9 @@ data class GameUiState(
         const val RELOAD_DURATION_SEC = 1.05f
         const val MAX_ANCHORS = 6
         const val MAX_FRONTIER_LEVEL = 5
+        const val MIN_SPAWN_DISTANCE_M = 15f
+        const val MAX_SPAWN_DISTANCE_M = 80f
+        const val RESPAWN_WALK_THRESHOLD_M = 40f
+        const val COLLISION_DISTANCE_M = 6f
     }
 }

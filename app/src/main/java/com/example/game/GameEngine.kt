@@ -2,8 +2,11 @@ package com.example.game
 
 import com.example.audio.GameAudioAndHaptics
 import com.example.data.ScoreRepository
+import com.example.location.GeoFix
+import com.example.location.GpsLocationTracker
 import com.example.sensor.OrientationState
 import com.example.sensor.OrientationTracker
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -24,6 +27,7 @@ class GameEngine(
     private var wave = 1
     private var frontierLevel = 1
     private var isDeployMode = false
+    private var isMapExpanded = false
     private var deploySelection = DeploySelection.PORTAL
     private var dronesDestroyed = 0
     private var shield = 100
@@ -46,6 +50,14 @@ class GameEngine(
     private var elapsedTime = 0f
     private var frameTick = 0L
 
+    private var wasTargetLocked = false
+
+    // Real-world GPS origin for the current wave/zone
+    private var zoneOriginLat = 0.0
+    private var zoneOriginLon = 0.0
+    private var hasAnchoredToRealGps = false
+    private var lastGeoFix = GeoFix()
+
     private val anchors = mutableListOf<SpawnAnchor>()
     private val drones = mutableListOf<Drone>()
     private val particles = mutableListOf<Particle>()
@@ -63,8 +75,9 @@ class GameEngine(
         }
     }
 
-    fun startNewGame(orientation: OrientationState) {
+    fun startNewGame(orientation: OrientationState, geoFix: GeoFix) {
         lastOrientation = orientation
+        lastGeoFix = geoFix
         drones.clear()
         anchors.clear()
         particles.clear()
@@ -78,6 +91,7 @@ class GameEngine(
         wave = 1
         frontierLevel = 1
         isDeployMode = false
+        isMapExpanded = false
         deploySelection = DeploySelection.PORTAL
         dronesDestroyed = 0
         shield = 100
@@ -89,25 +103,22 @@ class GameEngine(
         screenShake = 0f
         recoilOffset = 0f
         waveClearDelay = 0f
+        wasTargetLocked = false
 
-        // Seed 2 subtle initial frontier portals slightly left and right in the room
-        anchors.add(
-            SpawnAnchor(
-                id = nextAnchorId++,
-                label = "BASE 01",
-                yawDeg = OrientationTracker.wrapAngleDeg(orientation.yawDeg - 22f),
-                pitchDeg = -8f,
-                pulsePhase = 0f,
-            )
+        zoneOriginLat = geoFix.latitude
+        zoneOriginLon = geoFix.longitude
+        hasAnchoredToRealGps = geoFix.hasRealFix
+
+        // Seed 2 initial GPS frontier bases around the player's location (35m away)
+        addAnchorAtOffset(
+            bearingDeg = OrientationTracker.normalizeAzimuth360(orientation.azimuthDeg - 22f),
+            distanceMeters = 35f,
+            elevationDeg = -7f,
         )
-        anchors.add(
-            SpawnAnchor(
-                id = nextAnchorId++,
-                label = "BASE 02",
-                yawDeg = OrientationTracker.wrapAngleDeg(orientation.yawDeg + 22f),
-                pitchDeg = -8f,
-                pulsePhase = 2.1f,
-            )
+        addAnchorAtOffset(
+            bearingDeg = OrientationTracker.normalizeAzimuth360(orientation.azimuthDeg + 22f),
+            distanceMeters = 38f,
+            elevationDeg = -7f,
         )
 
         beginWave(wave)
@@ -116,6 +127,8 @@ class GameEngine(
     fun returnToMenu() {
         phase = GamePhase.START
         isDeployMode = false
+        isMapExpanded = false
+        wasTargetLocked = false
         drones.clear()
         anchors.clear()
         particles.clear()
@@ -130,84 +143,84 @@ class GameEngine(
     fun toggleDeployMode() {
         if (phase != GamePhase.PLAYING) return
         isDeployMode = !isDeployMode
+        if (isDeployMode) isMapExpanded = false
+    }
+
+    fun setMapExpanded(expanded: Boolean) {
+        isMapExpanded = expanded
     }
 
     fun selectDeployType(selection: DeploySelection) {
         deploySelection = selection
     }
 
-    /**
-     * Expands the combat frontier inside the player's room, adding more simultaneous drones,
-     * bandits, and warriors into the live environment.
-     */
-    fun expandFrontier(orientation: OrientationState) {
+    fun expandFrontier(orientation: OrientationState, geoFix: GeoFix) {
         if (phase != GamePhase.PLAYING) return
         lastOrientation = orientation
+        lastGeoFix = geoFix
 
         if (frontierLevel < GameUiState.MAX_FRONTIER_LEVEL) {
             frontierLevel++
         }
 
-        // Spawn a thrilling frontier reinforcement squad immediately around the room
         val squad = listOf(DroneType.SCOUT, DroneType.BANDIT, DroneType.WARRIOR, DroneType.ASSAULT)
         squad.take(2 + (frontierLevel / 2)).forEachIndexed { i, type ->
-            val offset = (i - 1) * 28f + Random.nextFloat() * 14f - 7f
-            val basePitch = if (type.isGroundUnit) -9f else (6f + Random.nextFloat() * 12f)
-            spawnUnitAt(
-                type = type,
-                yawDeg = OrientationTracker.wrapAngleDeg(orientation.yawDeg + offset),
-                pitchDeg = basePitch,
-                distance = 0.86f + Random.nextFloat() * 0.14f,
-            )
+            val offset = (i - 1) * 26f + Random.nextFloat() * 12f - 6f
+            val bearing = OrientationTracker.normalizeAzimuth360(orientation.azimuthDeg + offset)
+            val dist = Random.nextFloat() * 35f + 22f // 22m..57m
+            val elev = if (type.isGroundUnit) -8f else (6f + Random.nextFloat() * 14f)
+            spawnUnitAtGps(type, bearing, dist, elev)
         }
 
-        // Also queue extra enemies for the current wave
         waveSpawnQueue.add(DroneType.BANDIT)
         waveSpawnQueue.add(DroneType.WARRIOR)
         waveSpawnQueue.add(if (frontierLevel >= 3) DroneType.HEAVY else DroneType.ASSAULT)
 
         waveBannerText = "FRONTEIRA $frontierLevel"
-        waveBannerSubtitle = "MAIS DRONES E GUERREIROS NO TEU ESPAÇO"
+        waveBannerSubtitle = "MAIS DRONES E GUERREIROS NA TUA ÁREA GPS"
         waveBannerTimer = 2.3f
         audio.playWaveStart()
     }
 
     /**
-     * Places a portal anchor, aerial drone, bandit, or warrior directly at the tapped location
-     * inside the player's real camera environment.
+     * Places a GPS portal, drone, bandit, or warrior directly at the tapped location
+     * in the player's real compass direction (15m–45m away).
      */
-    fun placeAtScreenPoint(screenX: Float, screenY: Float, orientation: OrientationState) {
+    fun placeAtScreenPoint(
+        screenX: Float,
+        screenY: Float,
+        orientation: OrientationState,
+        geoFix: GeoFix,
+    ) {
         if (phase != GamePhase.PLAYING || !isDeployMode) return
         lastOrientation = orientation
+        lastGeoFix = geoFix
 
-        val (worldYaw, worldPitch) = GameMath.screenToWorldAngles(
+        val (bearing, elevation) = GameMath.screenToBearingAndElevation(
             screenX = screenX,
             screenY = screenY,
-            playerYawDeg = orientation.yawDeg,
-            playerPitchDeg = orientation.pitchDeg,
+            cameraAzimuthDeg = orientation.azimuthDeg,
+            cameraPitchDeg = orientation.pitchDeg,
             screenWidth = viewportWidth,
             screenHeight = viewportHeight,
         )
+
+        val placeDistanceM = 28f + Random.nextFloat() * 18f
 
         when (deploySelection) {
             DeploySelection.PORTAL -> {
                 if (anchors.size >= GameUiState.MAX_ANCHORS) {
                     anchors.removeAt(0)
                 }
-                val num = nextAnchorId++
-                anchors.add(
-                    SpawnAnchor(
-                        id = num,
-                        label = "BASE ${num.toString().padStart(2, '0')}",
-                        yawDeg = worldYaw,
-                        pitchDeg = worldPitch.coerceIn(-18f, 18f),
-                        pulsePhase = Random.nextFloat() * 6.28f,
-                    )
+                addAnchorAtOffset(
+                    bearingDeg = bearing,
+                    distanceMeters = placeDistanceM,
+                    elevationDeg = elevation.coerceIn(-16f, 16f),
                 )
                 spawnSparks(screenX, screenY, DroneType.SCOUT, count = 14)
                 floatingScores.add(
                     FloatingScore(
-                        text = "BASE FIXADA",
+                        text = "BASE GPS FIXADA",
                         x = screenX,
                         y = screenY - 26f,
                         life = 0.9f,
@@ -218,13 +231,12 @@ class GameEngine(
                 audio.playReload()
             }
             DeploySelection.DRONE -> {
-                val droneTypes = listOf(DroneType.SCOUT, DroneType.ASSAULT, DroneType.HEAVY)
-                val chosen = droneTypes.random()
-                spawnUnitAt(chosen, worldYaw, worldPitch.coerceIn(-6f, 26f), distance = 0.72f)
+                val chosen = listOf(DroneType.SCOUT, DroneType.ASSAULT, DroneType.HEAVY).random()
+                spawnUnitAtGps(chosen, bearing, placeDistanceM, elevation.coerceIn(-4f, 24f))
                 spawnSparks(screenX, screenY, chosen, count = 10)
                 floatingScores.add(
                     FloatingScore(
-                        text = chosen.name,
+                        text = "${chosen.name} ${placeDistanceM.toInt()}m",
                         x = screenX,
                         y = screenY - 24f,
                         life = 0.75f,
@@ -235,11 +247,11 @@ class GameEngine(
                 audio.playHit()
             }
             DeploySelection.BANDIT -> {
-                spawnUnitAt(DroneType.BANDIT, worldYaw, worldPitch.coerceIn(-18f, 10f), distance = 0.70f)
+                spawnUnitAtGps(DroneType.BANDIT, bearing, placeDistanceM, elevation.coerceIn(-16f, 8f))
                 spawnSparks(screenX, screenY, DroneType.BANDIT, count = 12)
                 floatingScores.add(
                     FloatingScore(
-                        text = "BANDIDO",
+                        text = "BANDIDO ${placeDistanceM.toInt()}m",
                         x = screenX,
                         y = screenY - 24f,
                         life = 0.75f,
@@ -250,11 +262,11 @@ class GameEngine(
                 audio.playHit()
             }
             DeploySelection.WARRIOR -> {
-                spawnUnitAt(DroneType.WARRIOR, worldYaw, worldPitch.coerceIn(-18f, 10f), distance = 0.72f)
+                spawnUnitAtGps(DroneType.WARRIOR, bearing, placeDistanceM, elevation.coerceIn(-16f, 8f))
                 spawnSparks(screenX, screenY, DroneType.WARRIOR, count = 14)
                 floatingScores.add(
                     FloatingScore(
-                        text = "GUERREIRO",
+                        text = "GUERREIRO ${placeDistanceM.toInt()}m",
                         x = screenX,
                         y = screenY - 24f,
                         life = 0.75f,
@@ -282,8 +294,8 @@ class GameEngine(
 
     fun fire(orientation: OrientationState) {
         if (phase != GamePhase.PLAYING) return
+        if (isMapExpanded) return
         if (isDeployMode) {
-            // If user taps fire while in deploy mode, exit deploy mode and engage immediately
             isDeployMode = false
             return
         }
@@ -333,8 +345,8 @@ class GameEngine(
                 }
                 GameMath.projectDrone(
                     drone = d,
-                    playerYawDeg = orientation.yawDeg,
-                    playerPitchDeg = orientation.pitchDeg,
+                    cameraAzimuthDeg = orientation.azimuthDeg,
+                    cameraPitchDeg = orientation.pitchDeg,
                     screenWidth = viewportWidth,
                     screenHeight = viewportHeight,
                     bobOffsetDeg = bob,
@@ -383,11 +395,12 @@ class GameEngine(
         }
     }
 
-    fun step(dtRaw: Float, orientation: OrientationState): GameUiState {
+    fun step(dtRaw: Float, orientation: OrientationState, geoFix: GeoFix): GameUiState {
         val dt = dtRaw.coerceIn(0.001f, 0.05f)
         elapsedTime += dt
         frameTick++
         lastOrientation = orientation
+        lastGeoFix = geoFix
 
         damageFlash = (damageFlash - dt * 1.9f).coerceAtLeast(0f)
         hitMarkerFlash = (hitMarkerFlash - dt * 4.5f).coerceAtLeast(0f)
@@ -398,6 +411,33 @@ class GameEngine(
         }
 
         if (phase == GamePhase.PLAYING) {
+            // Re-anchor enemies seamlessly if real GPS fix arrives for the first time
+            if (geoFix.hasRealFix && !hasAnchoredToRealGps) {
+                reanchorZoneToRealGps(geoFix)
+            } else if (geoFix.hasRealFix && hasAnchoredToRealGps) {
+                val walkedMeters = GpsLocationTracker.distanceMeters(
+                    zoneOriginLat,
+                    zoneOriginLon,
+                    geoFix.latitude,
+                    geoFix.longitude,
+                )
+                // Walking more than 40m spawns a fresh squad around the new location!
+                if (walkedMeters > GameUiState.RESPAWN_WALK_THRESHOLD_M) {
+                    zoneOriginLat = geoFix.latitude
+                    zoneOriginLon = geoFix.longitude
+                    waveBannerText = "NOVA ZONA GPS"
+                    waveBannerSubtitle = "INIMIGOS GERADOS À TUA VOLTA"
+                    waveBannerTimer = 2.4f
+                    audio.playWaveStart()
+                    repeat(3) { idx ->
+                        val type = listOf(DroneType.SCOUT, DroneType.BANDIT, DroneType.WARRIOR, DroneType.ASSAULT).random()
+                        val b = OrientationTracker.normalizeAzimuth360(orientation.azimuthDeg + (idx - 1) * 40f)
+                        val d = Random.nextFloat() * 45f + 20f
+                        spawnUnitAtGps(type, b, d, if (type.isGroundUnit) -8f else 10f)
+                    }
+                }
+            }
+
             if (isReloading) {
                 reloadTimer += dt
                 if (reloadTimer >= GameUiState.RELOAD_DURATION_SEC) {
@@ -407,14 +447,13 @@ class GameEngine(
                 }
             }
 
-            // Pause hostile pressure while the player is placing portals/enemies in their room
-            if (!isDeployMode) {
+            if (!isDeployMode && !isMapExpanded) {
                 if (waveSpawnQueue.isNotEmpty()) {
                     spawnCooldown -= dt
                     val maxConcurrent = (4 + wave / 2 + (frontierLevel - 1)).coerceAtMost(10)
                     if (spawnCooldown <= 0f && drones.size < maxConcurrent) {
                         val nextType = waveSpawnQueue.removeAt(0)
-                        spawnEnemyFromFrontier(nextType, orientation.yawDeg)
+                        spawnEnemyFromFrontier(nextType, orientation.azimuthDeg)
                         spawnCooldown = (1.55f - wave * 0.08f - (frontierLevel - 1) * 0.1f)
                             .coerceIn(0.55f, 1.55f)
                     }
@@ -430,7 +469,9 @@ class GameEngine(
                     }
                 }
 
-                updateDrones(dt, orientation)
+                updateDrones(dt, orientation, geoFix)
+            } else {
+                refreshBearingsAndDistances(geoFix)
             }
         }
 
@@ -441,32 +482,50 @@ class GameEngine(
         val projectedAnchors = anchors.mapNotNull { anchor ->
             GameMath.projectAnchor(
                 anchor = anchor,
-                playerYawDeg = orientation.yawDeg,
-                playerPitchDeg = orientation.pitchDeg,
+                cameraAzimuthDeg = orientation.azimuthDeg,
+                cameraPitchDeg = orientation.pitchDeg,
                 screenWidth = viewportWidth,
                 screenHeight = viewportHeight,
             )
         }
 
-        val projected = drones.mapNotNull { drone ->
+        val projected = mutableListOf<ProjectedDrone>()
+        val offScreen = mutableListOf<OffScreenIndicator>()
+
+        for (drone in drones.sortedByDescending { it.distanceMeters }) {
             val bob = if (drone.type.isGroundUnit) {
                 sin(elapsedTime * 1.8f + drone.bobPhase) * 0.9f
             } else {
                 sin(elapsedTime * 2.6f + drone.bobPhase) * 2.8f
             }
-            GameMath.projectDrone(
+            val p = GameMath.projectDrone(
                 drone = drone,
-                playerYawDeg = orientation.yawDeg,
-                playerPitchDeg = orientation.pitchDeg,
+                cameraAzimuthDeg = orientation.azimuthDeg,
+                cameraPitchDeg = orientation.pitchDeg,
                 screenWidth = viewportWidth,
                 screenHeight = viewportHeight,
                 bobOffsetDeg = bob,
             )
-        }.sortedByDescending { it.drone.distance }
+            if (p != null) {
+                projected.add(p)
+            } else {
+                val dAz = OrientationTracker.normalizeAngleSigned(drone.bearingDeg - orientation.azimuthDeg)
+                val dPitch = (drone.elevationDeg + bob) - orientation.pitchDeg
+                offScreen.add(
+                    OffScreenIndicator(
+                        deltaAzimuthDeg = dAz,
+                        deltaPitchDeg = dPitch,
+                        distanceMeters = drone.distanceMeters,
+                        type = drone.type,
+                        isCharging = drone.chargeRatio > 0.35f,
+                    )
+                )
+            }
+        }
 
         val centerX = viewportWidth * 0.5f
         val centerY = viewportHeight * 0.5f
-        val closestLocked = if (!isDeployMode) {
+        val closestLocked = if (!isDeployMode && !isMapExpanded) {
             projected
                 .filter { it.isLocked }
                 .minByOrNull { hypot(it.screenX - centerX, it.screenY - centerY) }
@@ -474,27 +533,47 @@ class GameEngine(
             null
         }
 
+        val nowLocked = closestLocked != null
+        // Gentle haptic vibration ONCE each time a target enters the crosshair!
+        if (nowLocked && !wasTargetLocked && phase == GamePhase.PLAYING) {
+            audio.playTargetLockPulse()
+        }
+        wasTargetLocked = nowLocked
+
         val radarBlips = buildList {
             for (anchor in anchors) {
                 add(
                     RadarBlip(
-                        relativeYawDeg = OrientationTracker.wrapAngleDeg(anchor.yawDeg - orientation.yawDeg),
-                        normalizedDistance = 0.88f,
+                        id = anchor.id,
+                        latitude = anchor.latitude,
+                        longitude = anchor.longitude,
+                        bearingDeg = anchor.bearingDeg,
+                        relativeAzimuthDeg = OrientationTracker.normalizeAngleSigned(
+                            anchor.bearingDeg - orientation.azimuthDeg
+                        ),
+                        distanceMeters = anchor.distanceMeters,
                         type = DroneType.SCOUT,
                         isCharging = false,
                         isAnchor = true,
+                        label = anchor.label,
                     )
                 )
             }
             for (drone in drones) {
-                val relYaw = OrientationTracker.wrapAngleDeg(drone.yawDeg - orientation.yawDeg)
                 add(
                     RadarBlip(
-                        relativeYawDeg = relYaw,
-                        normalizedDistance = drone.distance.coerceIn(0.18f, 1f),
+                        id = drone.id,
+                        latitude = drone.latitude,
+                        longitude = drone.longitude,
+                        bearingDeg = drone.bearingDeg,
+                        relativeAzimuthDeg = OrientationTracker.normalizeAngleSigned(
+                            drone.bearingDeg - orientation.azimuthDeg
+                        ),
+                        distanceMeters = drone.distanceMeters,
                         type = drone.type,
                         isCharging = drone.chargeRatio > 0.35f,
                         isAnchor = false,
+                        label = drone.type.name,
                     )
                 )
             }
@@ -517,6 +596,7 @@ class GameEngine(
             frontierLevel = frontierLevel,
             isDeployMode = isDeployMode,
             deploySelection = deploySelection,
+            isMapExpanded = isMapExpanded,
             dronesDestroyed = dronesDestroyed,
             dronesRemainingInWave = drones.size + waveSpawnQueue.size,
             anchorsCount = anchors.size,
@@ -525,7 +605,7 @@ class GameEngine(
             maxAmmo = GameUiState.MAX_AMMO,
             isReloading = isReloading,
             reloadProgress = (reloadTimer / GameUiState.RELOAD_DURATION_SEC).coerceIn(0f, 1f),
-            hasTargetLock = closestLocked != null,
+            hasTargetLock = nowLocked,
             lockedDroneType = closestLocked?.drone?.type,
             damageFlash = damageFlash,
             hitMarkerFlash = hitMarkerFlash,
@@ -537,16 +617,78 @@ class GameEngine(
             isSoundEnabled = audio.isSoundEnabled,
             trackingSource = orientation.source,
             hasHardwareSensor = orientation.hasHardwareSensor,
-            yawDeg = orientation.yawDeg,
+            azimuthDeg = orientation.azimuthDeg,
             pitchDeg = orientation.pitchDeg,
+            playerLatitude = geoFix.latitude,
+            playerLongitude = geoFix.longitude,
+            gpsAccuracyMeters = geoFix.accuracyMeters,
+            hasGpsFix = geoFix.hasRealFix,
             projectedAnchors = projectedAnchors,
             projectedDrones = projected,
+            offScreenIndicators = offScreen,
             radarBlips = radarBlips,
             particles = particles.toList(),
             lasers = lasers.toList(),
             floatingScores = floatingScores.toList(),
             frameTick = frameTick,
         )
+    }
+
+    private fun reanchorZoneToRealGps(geoFix: GeoFix) {
+        hasAnchoredToRealGps = true
+        zoneOriginLat = geoFix.latitude
+        zoneOriginLon = geoFix.longitude
+
+        val reAnchored = anchors.map { anchor ->
+            val (newLat, newLon) = GpsLocationTracker.offsetLatLon(
+                geoFix.latitude,
+                geoFix.longitude,
+                anchor.bearingDeg.toDouble(),
+                anchor.distanceMeters.toDouble(),
+            )
+            anchor.copy(latitude = newLat, longitude = newLon)
+        }
+        anchors.clear()
+        anchors.addAll(reAnchored)
+
+        val reDrones = drones.map { drone ->
+            val (newLat, newLon) = GpsLocationTracker.offsetLatLon(
+                geoFix.latitude,
+                geoFix.longitude,
+                drone.bearingDeg.toDouble(),
+                drone.distanceMeters.toDouble(),
+            )
+            drone.copy(latitude = newLat, longitude = newLon)
+        }
+        drones.clear()
+        drones.addAll(reDrones)
+    }
+
+    private fun refreshBearingsAndDistances(geoFix: GeoFix) {
+        val originLat = geoFix.latitude
+        val originLon = geoFix.longitude
+
+        val ai = anchors.listIterator()
+        while (ai.hasNext()) {
+            val a = ai.next()
+            ai.set(
+                a.copy(
+                    bearingDeg = GpsLocationTracker.bearingDegrees(originLat, originLon, a.latitude, a.longitude),
+                    distanceMeters = GpsLocationTracker.distanceMeters(originLat, originLon, a.latitude, a.longitude),
+                )
+            )
+        }
+
+        val di = drones.listIterator()
+        while (di.hasNext()) {
+            val d = di.next()
+            di.set(
+                d.copy(
+                    bearingDeg = GpsLocationTracker.bearingDegrees(originLat, originLon, d.latitude, d.longitude),
+                    distanceMeters = GpsLocationTracker.distanceMeters(originLat, originLon, d.latitude, d.longitude),
+                )
+            )
+        }
     }
 
     private fun beginWave(waveNum: Int) {
@@ -582,7 +724,7 @@ class GameEngine(
             waveSpawnQueue.add(type)
         }
 
-        // Spawn first 3 targets right inside the player's current forward view so action starts immediately!
+        // First 3 targets spawn directly in front of the current compass heading (18m–42m away)
         val initialBurst = waveSpawnQueue.size.coerceAtMost(3)
         repeat(initialBurst) { idx ->
             val t = waveSpawnQueue.removeAt(0)
@@ -591,68 +733,94 @@ class GameEngine(
                 1 -> 12f
                 else -> 0f
             }
-            spawnEnemyFromFrontier(t, lastOrientation.yawDeg, explicitOffsetDeg = spread)
+            val bearing = OrientationTracker.normalizeAzimuth360(lastOrientation.azimuthDeg + spread)
+            val dist = 20f + idx * 9f
+            val elev = if (t.isGroundUnit) -8f else (7f + Random.nextFloat() * 11f)
+            spawnUnitAtGps(t, bearing, dist, elev)
         }
 
         spawnCooldown = 1.05f
         waveBannerText = "ONDA $waveNum"
-        waveBannerSubtitle = "FRONTEIRA $frontierLevel · $count ALVOS"
+        waveBannerSubtitle = "FRONTEIRA $frontierLevel · $count ALVOS (15–80m)"
         waveBannerTimer = 2.3f
         audio.playWaveStart()
     }
 
-    private fun spawnEnemyFromFrontier(
-        type: DroneType,
-        playerYawDeg: Float,
-        explicitOffsetDeg: Float? = null,
-    ) {
-        val (spawnYaw, spawnPitch) = if (explicitOffsetDeg != null) {
-            val yaw = OrientationTracker.wrapAngleDeg(playerYawDeg + explicitOffsetDeg)
-            val pitch = if (type.isGroundUnit) -9f else (8f + Random.nextFloat() * 10f)
-            yaw to pitch
-        } else if (anchors.isNotEmpty() && Random.nextFloat() < 0.72f) {
-            // Spawn right out of a portal placed in the user's real room!
+    private fun spawnEnemyFromFrontier(type: DroneType, cameraAzimuthDeg: Float) {
+        val distMeters = GameUiState.MIN_SPAWN_DISTANCE_M +
+            Random.nextFloat() * (GameUiState.MAX_SPAWN_DISTANCE_M - GameUiState.MIN_SPAWN_DISTANCE_M)
+
+        val (bearing, elev) = if (anchors.isNotEmpty() && Random.nextFloat() < 0.65f) {
             val anchor = anchors.random()
-            val yawJitter = Random.nextFloat() * 14f - 7f
-            val pitch = if (type.isGroundUnit) {
-                (anchor.pitchDeg - 2f).coerceIn(-18f, 6f)
+            val jitter = Random.nextFloat() * 14f - 7f
+            val e = if (type.isGroundUnit) {
+                (anchor.elevationDeg - 2f).coerceIn(-18f, 6f)
             } else {
-                (anchor.pitchDeg + 14f + Random.nextFloat() * 8f).coerceIn(2f, 26f)
+                (anchor.elevationDeg + 12f + Random.nextFloat() * 10f).coerceIn(2f, 24f)
             }
-            OrientationTracker.wrapAngleDeg(anchor.yawDeg + yawJitter) to pitch
+            OrientationTracker.normalizeAzimuth360(anchor.bearingDeg + jitter) to e
         } else {
-            val span = (120f + frontierLevel * 48f).coerceAtMost(360f)
-            val offsetYaw = Random.nextFloat() * span - span * 0.5f
-            val yaw = OrientationTracker.wrapAngleDeg(playerYawDeg + offsetYaw)
-            val pitch = if (type.isGroundUnit) {
-                (Random.nextFloat() * 10f - 14f)
+            val b = OrientationTracker.normalizeAzimuth360(
+                cameraAzimuthDeg + (Random.nextFloat() * 360f - 180f)
+            )
+            val e = if (type.isGroundUnit) {
+                Random.nextFloat() * 10f - 14f
             } else {
-                (Random.nextFloat() * 20f + 2f)
+                Random.nextFloat() * 20f + 2f
             }
-            yaw to pitch
+            b to e
         }
 
-        spawnUnitAt(
-            type = type,
-            yawDeg = spawnYaw,
-            pitchDeg = spawnPitch,
-            distance = 0.86f + Random.nextFloat() * 0.16f,
+        spawnUnitAtGps(type, bearing, distMeters, elev)
+    }
+
+    private fun addAnchorAtOffset(
+        bearingDeg: Float,
+        distanceMeters: Float,
+        elevationDeg: Float,
+    ) {
+        val (lat, lon) = GpsLocationTracker.offsetLatLon(
+            lastGeoFix.latitude,
+            lastGeoFix.longitude,
+            bearingDeg.toDouble(),
+            distanceMeters.toDouble(),
+        )
+        val num = nextAnchorId++
+        anchors.add(
+            SpawnAnchor(
+                id = num,
+                label = "BASE ${num.toString().padStart(2, '0')}",
+                latitude = lat,
+                longitude = lon,
+                elevationDeg = elevationDeg,
+                bearingDeg = bearingDeg,
+                distanceMeters = distanceMeters,
+                pulsePhase = Random.nextFloat() * 6.28f,
+            )
         )
     }
 
-    private fun spawnUnitAt(
+    private fun spawnUnitAtGps(
         type: DroneType,
-        yawDeg: Float,
-        pitchDeg: Float,
-        distance: Float,
+        bearingDeg: Float,
+        distanceMeters: Float,
+        elevationDeg: Float,
     ) {
+        val (lat, lon) = GpsLocationTracker.offsetLatLon(
+            lastGeoFix.latitude,
+            lastGeoFix.longitude,
+            bearingDeg.toDouble(),
+            distanceMeters.toDouble(),
+        )
         drones.add(
             Drone(
                 id = nextDroneId++,
                 type = type,
-                yawDeg = yawDeg,
-                pitchDeg = pitchDeg,
-                distance = distance,
+                latitude = lat,
+                longitude = lon,
+                elevationDeg = elevationDeg,
+                bearingDeg = bearingDeg,
+                distanceMeters = distanceMeters,
                 hp = type.maxHp,
                 maxHp = type.maxHp,
                 orbitDir = if (Random.nextBoolean()) 1f else -1f,
@@ -663,8 +831,10 @@ class GameEngine(
         )
     }
 
-    private fun updateDrones(dt: Float, orientation: OrientationState) {
+    private fun updateDrones(dt: Float, orientation: OrientationState, geoFix: GeoFix) {
         val speedScale = GameMath.computeWaveSpeedScale(wave)
+        val originLat = geoFix.latitude
+        val originLon = geoFix.longitude
         val iter = drones.listIterator()
 
         while (iter.hasNext()) {
@@ -672,19 +842,34 @@ class GameEngine(
             val newRotor = (d.rotorAngle + dt * (if (d.type == DroneType.SCOUT) 1150f else 820f)) % 360f
             val newHitFlash = (d.hitFlash - dt * 5.2f).coerceAtLeast(0f)
 
-            val newYaw = OrientationTracker.wrapAngleDeg(
-                d.yawDeg + d.orbitDir * d.type.baseSpeedDegPerSec * speedScale * dt
-            )
-            val targetElevation = if (d.type.isGroundUnit) -9f else 8f
-            val pitchPull = (targetElevation - d.pitchDeg) * 0.18f * dt
-            val newPitch = (d.pitchDeg + pitchPull).coerceIn(-20f, 28f)
-            val newDist = d.distance - d.type.approachRate * speedScale * dt
+            // Recompute real GPS bearing & distance from player's current location
+            val currentBearing = GpsLocationTracker.bearingDegrees(originLat, originLon, d.latitude, d.longitude)
+            val currentDist = GpsLocationTracker.distanceMeters(originLat, originLon, d.latitude, d.longitude)
 
-            if (newDist <= 0.24f) {
+            // Advance drone's real GPS position: orbit tangentially while closing toward player
+            val targetDist = (currentDist - d.type.approachMetersPerSec * speedScale * dt)
+                .coerceAtLeast(GameUiState.COLLISION_DISTANCE_M - 1f)
+            val angularStepDeg = (d.type.orbitMetersPerSec * speedScale * dt / currentDist.coerceAtLeast(10f)) *
+                (180f / Math.PI.toFloat())
+            val nextBearing = OrientationTracker.normalizeAzimuth360(
+                currentBearing + d.orbitDir * angularStepDeg
+            )
+            val (nextLat, nextLon) = GpsLocationTracker.offsetLatLon(
+                originLat,
+                originLon,
+                nextBearing.toDouble(),
+                targetDist.toDouble(),
+            )
+
+            val targetElevation = if (d.type.isGroundUnit) -8f else 8f
+            val newElev = (d.elevationDeg + (targetElevation - d.elevationDeg) * 0.16f * dt)
+                .coerceIn(-20f, 28f)
+
+            if (targetDist <= GameUiState.COLLISION_DISTANCE_M) {
                 applyPlayerDamage(d.type.damage)
                 val proj = GameMath.projectDrone(
                     d,
-                    orientation.yawDeg,
+                    orientation.azimuthDeg,
                     orientation.pitchDeg,
                     viewportWidth,
                     viewportHeight,
@@ -711,7 +896,7 @@ class GameEngine(
                     applyPlayerDamage(d.type.damage)
                     val proj = GameMath.projectDrone(
                         d,
-                        orientation.yawDeg,
+                        orientation.azimuthDeg,
                         orientation.pitchDeg,
                         viewportWidth,
                         viewportHeight,
@@ -730,16 +915,18 @@ class GameEngine(
                             )
                         )
                     }
-                    newShootTimer = (d.type.shootCooldownSec / speedScale.coerceAtMost(1.55f))
+                    newShootTimer = d.type.shootCooldownSec / speedScale.coerceAtMost(1.55f)
                     chargeRatio = 0f
                 }
             }
 
             iter.set(
                 d.copy(
-                    yawDeg = newYaw,
-                    pitchDeg = newPitch,
-                    distance = newDist,
+                    latitude = nextLat,
+                    longitude = nextLon,
+                    elevationDeg = newElev,
+                    bearingDeg = nextBearing,
+                    distanceMeters = targetDist,
                     rotorAngle = newRotor,
                     hitFlash = newHitFlash,
                     shootTimer = newShootTimer,
@@ -759,6 +946,8 @@ class GameEngine(
         if (shield <= 0) {
             phase = GamePhase.GAME_OVER
             isDeployMode = false
+            isMapExpanded = false
+            wasTargetLocked = false
             val newRec = scoreRepository.saveRunResult(score, wave)
             isNewRecord = newRec
             highScore = scoreRepository.getHighScore()

@@ -77,8 +77,8 @@ import com.example.ui.theme.WarriorEmerald
 fun TopTacticalHud(
     state: GameUiState,
     onToggleSound: () -> Unit,
-    onRecenter: () -> Unit,
     onExpandFrontier: () -> Unit,
+    onExpandMap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -243,19 +243,14 @@ fun TopTacticalHud(
                 Surface(
                     color = TacticalPanel,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, TacticalBorder),
+                    border = BorderStroke(1.dp, if (state.hasGpsFix) NeonGreen.copy(alpha = 0.7f) else WarningAmber.copy(alpha = 0.7f)),
                 ) {
-                    IconButton(
-                        onClick = onRecenter,
-                        modifier = Modifier.testTag("recenter_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.MyLocation,
-                            contentDescription = stringResource(R.string.hud_recenter_desc),
-                            tint = NeonGreen,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    Text(
+                        text = stringResource(R.string.hud_azimuth_label, state.azimuthDeg.toInt()),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.hasGpsFix) NeonGreen else WarningAmber,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    )
                 }
                 Surface(
                     onClick = onExpandFrontier,
@@ -315,14 +310,15 @@ fun TopTacticalHud(
 
         Spacer(modifier = Modifier.width(10.dp))
 
-        // Top-right Radar + bases count
+        // Top-right Expandable Circular GPS Minimap + bases count
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            TacticalRadar(
-                blips = state.radarBlips,
-                diameter = 96.dp,
+            CircularGpsMinimap(
+                state = state,
+                onExpand = onExpandMap,
+                diameter = 104.dp,
             )
             Surface(
                 color = TacticalPanel,
@@ -360,7 +356,7 @@ fun BottomCombatControls(
     val fireRingColor = when {
         state.isDeployMode -> NeonGreen
         state.isReloading -> WarningAmber
-        state.hasTargetLock -> NeonGreen
+        state.hasTargetLock -> DangerRed
         else -> NeonCyan
     }
 
@@ -442,14 +438,14 @@ fun BottomCombatControls(
             ) {
                 if (state.hasTargetLock && !state.isReloading && !state.isDeployMode) {
                     Surface(
-                        color = NeonGreen.copy(alpha = 0.16f),
+                        color = DangerRed.copy(alpha = 0.24f),
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, NeonGreen),
+                        border = BorderStroke(1.5.dp, WarningAmber),
                     ) {
                         Text(
-                            text = stringResource(R.string.hud_lock_on),
+                            text = stringResource(R.string.lock_on_fire_hint),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = NeonGreen,
+                            color = WarningAmber,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         )
                     }

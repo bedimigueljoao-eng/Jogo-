@@ -24,10 +24,10 @@ import com.example.game.DroneType
 import com.example.game.FloatingScore
 import com.example.game.GameUiState
 import com.example.game.LaserBeam
+import com.example.game.OffScreenIndicator
 import com.example.game.Particle
 import com.example.game.ProjectedAnchor
 import com.example.game.ProjectedDrone
-import com.example.game.RadarBlip
 import com.example.ui.theme.AbyssBlack
 import com.example.ui.theme.BanditMagenta
 import com.example.ui.theme.DangerRed
@@ -75,21 +75,21 @@ fun DroneBattleCanvas(
         drawContext.canvas.save()
         drawContext.canvas.translate(shakeX, shakeY)
 
-        // Subtle floating AR frontier horizon ring anchored to player's real space pitch
+        // Subtle floating AR frontier horizon ring anchored to player's real compass heading & pitch
         drawFrontierHorizonLine(
-            yawDeg = state.yawDeg,
+            yawDeg = state.azimuthDeg,
             pitchDeg = state.pitchDeg,
             frontierLevel = state.frontierLevel,
             isDeployMode = state.isDeployMode,
         )
 
-        // Anchored real-space Spawn Portals placed in the player's room
+        // Anchored real-space Spawn Portals inside camera FOV
         for (projectedAnchor in state.projectedAnchors) {
             drawSpawnAnchorPortal(projectedAnchor, state.frameTick, distancePaint)
         }
 
-        // Subtle off-screen enemy direction arc hints around center
-        drawOffScreenIndicators(state.radarBlips)
+        // Strict FOV edge directional arrows showing which way to turn the phone
+        drawOffScreenIndicators(state.offScreenIndicators, distancePaint)
 
         // Draw drones, bandits, and warriors (sorted far -> near by GameEngine)
         for (projected in state.projectedDrones) {
@@ -236,41 +236,57 @@ private fun DrawScope.drawSpawnAnchorPortal(
     )
 }
 
-private fun DrawScope.drawOffScreenIndicators(blips: List<RadarBlip>) {
+private fun DrawScope.drawOffScreenIndicators(
+    indicators: List<OffScreenIndicator>,
+    paint: Paint,
+) {
+    val margin = 24.dp.toPx()
     val cx = size.width * 0.5f
     val cy = size.height * 0.5f
-    val orbitRadius = size.minDimension * 0.36f
 
-    for (blip in blips) {
-        if (blip.isAnchor || abs(blip.relativeYawDeg) < 28f) continue
-        val arrowColor = when {
-            blip.isCharging -> EnemyLaserRed
-            blip.type == DroneType.SCOUT -> DroneScoutCyan
-            blip.type == DroneType.ASSAULT -> DroneAssaultOrange
-            blip.type == DroneType.BANDIT -> BanditMagenta
-            blip.type == DroneType.WARRIOR -> WarriorEmerald
+    for (item in indicators.take(6)) {
+        val color = when {
+            item.isCharging -> EnemyLaserRed
+            item.type == DroneType.SCOUT -> DroneScoutCyan
+            item.type == DroneType.ASSAULT -> DroneAssaultOrange
+            item.type == DroneType.BANDIT -> BanditMagenta
+            item.type == DroneType.WARRIOR -> WarriorEmerald
             else -> DroneHeavyAmber
         }
-        val sideAngleDeg = if (blip.relativeYawDeg > 0f) {
-            (blip.relativeYawDeg.coerceAtMost(90f) - 90f) * 0.55f
-        } else {
-            180f + (blip.relativeYawDeg.coerceAtLeast(-90f) + 90f) * 0.55f
-        }
-        val rad = sideAngleDeg * (PI / 180.0)
-        val ax = cx + (cos(rad) * orbitRadius).toFloat()
-        val ay = cy + (sin(rad) * orbitRadius * 0.55f).toFloat()
-        val alpha = if (blip.isCharging) 0.92f else 0.62f
 
-        rotate(degrees = sideAngleDeg, pivot = Offset(ax, ay)) {
+        val angleDeg = Math.toDegrees(kotlin.math.atan2(-item.deltaPitchDeg.toDouble(), item.deltaAzimuthDeg.toDouble())).toFloat()
+        val rad = angleDeg * (PI / 180.0)
+        val dx = cos(rad).toFloat()
+        val dy = sin(rad).toFloat()
+
+        // Clamp arrow cleanly onto the screen edge rectangle
+        val maxX = cx - margin
+        val maxY = cy - 110.dp.toPx()
+        val scaleX = if (abs(dx) > 0.001f) maxX / abs(dx) else Float.MAX_VALUE
+        val scaleY = if (abs(dy) > 0.001f) maxY / abs(dy) else Float.MAX_VALUE
+        val t = minOf(scaleX, scaleY)
+        val ax = cx + dx * t
+        val ay = cy + dy * t
+
+        rotate(degrees = angleDeg, pivot = Offset(ax, ay)) {
             val chevron = Path().apply {
-                moveTo(ax + 12.dp.toPx(), ay)
-                lineTo(ax - 6.dp.toPx(), ay - 8.dp.toPx())
+                moveTo(ax + 14.dp.toPx(), ay)
+                lineTo(ax - 7.dp.toPx(), ay - 9.dp.toPx())
                 lineTo(ax - 2.dp.toPx(), ay)
-                lineTo(ax - 6.dp.toPx(), ay + 8.dp.toPx())
+                lineTo(ax - 7.dp.toPx(), ay + 9.dp.toPx())
                 close()
             }
-            drawPath(chevron, color = arrowColor.copy(alpha = alpha))
+            drawPath(chevron, color = color.copy(alpha = 0.9f))
         }
+
+        paint.color = android.graphics.Color.argb(235, 235, 250, 255)
+        paint.textSize = 10.dp.toPx()
+        drawContext.canvas.nativeCanvas.drawText(
+            "${item.distanceMeters.toInt()}m",
+            ax,
+            ay + 18.dp.toPx(),
+            paint,
+        )
     }
 }
 
@@ -313,9 +329,9 @@ private fun DrawScope.drawProjectedDrone(
         )
     }
 
-    // Lock-on bracket frame around targeted enemy
+    // Lock-on bracket frame around targeted enemy (Red/Yellow alert!)
     if (projected.isLocked) {
-        drawLockBrackets(center, r * 1.32f, NeonGreen)
+        drawLockBrackets(center, r * 1.32f, WarningAmber)
     }
 
     // Draw detailed chassis / character by type
@@ -354,18 +370,18 @@ private fun DrawScope.drawProjectedDrone(
         )
     }
 
-    // Unit tag + distance below enemy
-    val meters = (drone.distance * 48f).toInt().coerceAtLeast(3)
+    // Unit tag + real GPS distance in meters below enemy
+    val meters = drone.distanceMeters.toInt().coerceAtLeast(1)
     val unitTag = when (drone.type) {
         DroneType.BANDIT -> "BANDIDO ${meters}m"
         DroneType.WARRIOR -> "GUERREIRO ${meters}m"
         else -> "${meters}m"
     }
     distancePaint.color = android.graphics.Color.argb(
-        if (projected.isLocked) 248 else 200,
-        if (projected.isLocked) 57 else 230,
-        if (projected.isLocked) 255 else 250,
-        if (projected.isLocked) 20 else 255,
+        if (projected.isLocked) 252 else 210,
+        if (projected.isLocked) 255 else 230,
+        if (projected.isLocked) 196 else 250,
+        if (projected.isLocked) 0 else 255,
     )
     distancePaint.textSize = (r * 0.25f).coerceIn(10.dp.toPx(), 13.dp.toPx())
     drawContext.canvas.nativeCanvas.drawText(

@@ -66,11 +66,20 @@ fun TacticalCrosshair(
     val reticleColor by animateColorAsState(
         targetValue = when {
             isReloading -> WarningAmber
-            hasTargetLock -> NeonGreen
+            hasTargetLock -> DangerRed
             else -> NeonCyan
         },
-        animationSpec = tween(durationMillis = 140),
+        animationSpec = tween(durationMillis = 120),
         label = "reticle_color",
+    )
+
+    val secondaryAccent by animateColorAsState(
+        targetValue = when {
+            hasTargetLock -> WarningAmber
+            else -> NeonCyan
+        },
+        animationSpec = tween(durationMillis = 120),
+        label = "reticle_accent",
     )
 
     val targetScale by animateFloatAsState(
@@ -88,7 +97,7 @@ fun TacticalCrosshair(
         Canvas(modifier = Modifier.size(132.dp)) {
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
             val baseRadius = (42.dp.toPx() + recoilOffset * 14.dp.toPx()) * targetScale
-            val stroke = (if (hasTargetLock) 2.6.dp else 1.8.dp).toPx()
+            val stroke = (if (hasTargetLock) 2.8.dp else 1.8.dp).toPx()
 
             // Outer rotating segmented tactical ring
             rotate(degrees = if (hasTargetLock) 0f else idleRotation, pivot = center) {
@@ -96,7 +105,7 @@ fun TacticalCrosshair(
                 val topLeft = Offset(center.x - baseRadius, center.y - baseRadius)
                 for (start in listOf(18f, 108f, 198f, 288f)) {
                     drawArc(
-                        color = reticleColor.copy(alpha = if (hasTargetLock) 0.95f else 0.72f),
+                        color = reticleColor.copy(alpha = if (hasTargetLock) 0.96f else 0.72f),
                         startAngle = start,
                         sweepAngle = 54f,
                         useCenter = false,
@@ -110,15 +119,15 @@ fun TacticalCrosshair(
             // Inner precision tick marks (N, S, E, W)
             val gap = (12.dp.toPx() + recoilOffset * 8.dp.toPx())
             val outerTick = baseRadius + 10.dp.toPx()
-            drawLine(reticleColor, Offset(center.x, center.y - outerTick), Offset(center.x, center.y - gap), stroke)
-            drawLine(reticleColor, Offset(center.x, center.y + gap), Offset(center.x, center.y + outerTick), stroke)
-            drawLine(reticleColor, Offset(center.x - outerTick, center.y), Offset(center.x - gap, center.y), stroke)
-            drawLine(reticleColor, Offset(center.x + gap, center.y), Offset(center.x + outerTick, center.y), stroke)
+            drawLine(secondaryAccent, Offset(center.x, center.y - outerTick), Offset(center.x, center.y - gap), stroke)
+            drawLine(secondaryAccent, Offset(center.x, center.y + gap), Offset(center.x, center.y + outerTick), stroke)
+            drawLine(secondaryAccent, Offset(center.x - outerTick, center.y), Offset(center.x - gap, center.y), stroke)
+            drawLine(secondaryAccent, Offset(center.x + gap, center.y), Offset(center.x + outerTick, center.y), stroke)
 
             // Center dot
             drawCircle(
-                color = if (hasTargetLock) NeonGreen else SparkWhite.copy(alpha = 0.9f),
-                radius = if (hasTargetLock) 4.dp.toPx() else 2.5.dp.toPx(),
+                color = if (hasTargetLock) WarningAmber else SparkWhite.copy(alpha = 0.9f),
+                radius = if (hasTargetLock) 4.5.dp.toPx() else 2.5.dp.toPx(),
                 center = center,
             )
 

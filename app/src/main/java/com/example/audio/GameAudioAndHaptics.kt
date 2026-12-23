@@ -73,6 +73,10 @@ class GameAudioAndHaptics(context: Context) {
         vibratePulse(durationMs = 20L, amplitude = 80)
     }
 
+    fun playTargetLockPulse() {
+        vibratePulse(durationMs = 18L, amplitude = 65)
+    }
+
     fun playWaveStart() {
         playBuffer(wavePcm, volume = 0.5f)
     }

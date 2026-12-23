@@ -2,47 +2,50 @@ package com.example.game
 
 import com.example.sensor.OrientationTracker
 import kotlin.math.abs
-import kotlin.math.atan
 import kotlin.math.hypot
 import kotlin.math.tan
 
 object GameMath {
 
-    const val HORIZONTAL_FOV_DEG = 58f
+    const val HORIZONTAL_FOV_DEG = 60f
+    const val VERTICAL_FOV_DEG = 75f
 
     /**
-     * Projects a 3D spherical drone/warrior coordinate into 2D screen pixels relative to the
-     * player's current look direction (yawDeg, pitchDeg). Returns null if behind the camera plane.
+     * Projects an enemy onto the CameraX screen strictly using angular difference:
+     *   deltaAzimuth = normalizeAngle(droneBearing - cameraAzimuth)
+     *   deltaPitch   = droneElevation - cameraPitch
+     * Units outside FOV (~60° horizontal, ~75° vertical) return null so only edge arrows appear.
      */
     fun projectDrone(
         drone: Drone,
-        playerYawDeg: Float,
-        playerPitchDeg: Float,
+        cameraAzimuthDeg: Float,
+        cameraPitchDeg: Float,
         screenWidth: Float,
         screenHeight: Float,
         bobOffsetDeg: Float,
     ): ProjectedDrone? {
         if (screenWidth <= 1f || screenHeight <= 1f) return null
 
-        val relYaw = OrientationTracker.wrapAngleDeg(drone.yawDeg - playerYawDeg)
-        val relPitch = (drone.pitchDeg + bobOffsetDeg) - playerPitchDeg
+        val deltaAzimuth = OrientationTracker.normalizeAngleSigned(drone.bearingDeg - cameraAzimuthDeg)
+        val deltaPitch = (drone.elevationDeg + bobOffsetDeg) - cameraPitchDeg
 
-        // Cull units outside the front hemisphere or way off-screen
-        if (abs(relYaw) > 68f || abs(relPitch) > 65f) return null
+        // Strict camera FOV culling
+        if (abs(deltaAzimuth) > HORIZONTAL_FOV_DEG * 0.5f || abs(deltaPitch) > VERTICAL_FOV_DEG * 0.5f) {
+            return null
+        }
 
         val halfH = Math.toRadians((HORIZONTAL_FOV_DEG * 0.5).toDouble())
-        val focalLengthPx = (screenWidth * 0.5f) / tan(halfH).toFloat()
+        val halfV = Math.toRadians((VERTICAL_FOV_DEG * 0.5).toDouble())
+        val focalX = (screenWidth * 0.5f) / tan(halfH).toFloat()
+        val focalY = (screenHeight * 0.5f) / tan(halfV).toFloat()
 
-        val yawRad = Math.toRadians(relYaw.toDouble())
-        val pitchRad = Math.toRadians(relPitch.toDouble())
+        val screenX = screenWidth * 0.5f + tan(Math.toRadians(deltaAzimuth.toDouble())).toFloat() * focalX
+        val screenY = screenHeight * 0.5f - tan(Math.toRadians(deltaPitch.toDouble())).toFloat() * focalY
 
-        val screenX = screenWidth * 0.5f + (tan(yawRad).toFloat() * focalLengthPx)
-        val screenY = screenHeight * 0.5f - (tan(pitchRad).toFloat() * focalLengthPx)
-
-        // Depth scaling: closer targets appear larger inside the room
-        val clampedDist = drone.distance.coerceIn(0.22f, 1.05f)
+        // Depth scaling from real GPS meter distance (6m close .. 85m far)
+        val normDist = (drone.distanceMeters / GameUiState.MAX_SPAWN_DISTANCE_M).coerceIn(0.10f, 1.15f)
         val baseSizePx = (screenWidth * 0.145f) * drone.type.visualScale
-        val radiusPx = (baseSizePx / (0.38f + clampedDist * 1.15f)).coerceIn(26f, screenWidth * 0.30f)
+        val radiusPx = (baseSizePx / (0.38f + normDist * 1.15f)).coerceIn(26f, screenWidth * 0.30f)
 
         val lockMarginPx = (radiusPx * drone.type.hitRadiusMultiplier + screenWidth * 0.068f)
         val distFromCenter = hypot(screenX - screenWidth * 0.5f, screenY - screenHeight * 0.5f)
@@ -53,34 +56,40 @@ object GameMath {
             screenX = screenX,
             screenY = screenY,
             radiusPx = radiusPx,
-            relativeYawDeg = relYaw,
-            relativePitchDeg = relPitch,
+            deltaAzimuthDeg = deltaAzimuth,
+            deltaPitchDeg = deltaPitch,
             isLocked = isLocked,
         )
     }
 
     /**
-     * Projects an anchored real-space Frontier Spawn Portal into 2D screen coordinates.
+     * Projects an anchored GPS Spawn Portal onto the CameraX screen using strict FOV culling.
      */
     fun projectAnchor(
         anchor: SpawnAnchor,
-        playerYawDeg: Float,
-        playerPitchDeg: Float,
+        cameraAzimuthDeg: Float,
+        cameraPitchDeg: Float,
         screenWidth: Float,
         screenHeight: Float,
     ): ProjectedAnchor? {
         if (screenWidth <= 1f || screenHeight <= 1f) return null
 
-        val relYaw = OrientationTracker.wrapAngleDeg(anchor.yawDeg - playerYawDeg)
-        val relPitch = anchor.pitchDeg - playerPitchDeg
-        if (abs(relYaw) > 70f || abs(relPitch) > 65f) return null
+        val deltaAzimuth = OrientationTracker.normalizeAngleSigned(anchor.bearingDeg - cameraAzimuthDeg)
+        val deltaPitch = anchor.elevationDeg - cameraPitchDeg
+
+        if (abs(deltaAzimuth) > HORIZONTAL_FOV_DEG * 0.5f || abs(deltaPitch) > VERTICAL_FOV_DEG * 0.5f) {
+            return null
+        }
 
         val halfH = Math.toRadians((HORIZONTAL_FOV_DEG * 0.5).toDouble())
-        val focalLengthPx = (screenWidth * 0.5f) / tan(halfH).toFloat()
+        val halfV = Math.toRadians((VERTICAL_FOV_DEG * 0.5).toDouble())
+        val focalX = (screenWidth * 0.5f) / tan(halfH).toFloat()
+        val focalY = (screenHeight * 0.5f) / tan(halfV).toFloat()
 
-        val screenX = screenWidth * 0.5f + (tan(Math.toRadians(relYaw.toDouble())).toFloat() * focalLengthPx)
-        val screenY = screenHeight * 0.5f - (tan(Math.toRadians(relPitch.toDouble())).toFloat() * focalLengthPx)
-        val radiusPx = (screenWidth * 0.11f).coerceIn(34f, 64f)
+        val screenX = screenWidth * 0.5f + tan(Math.toRadians(deltaAzimuth.toDouble())).toFloat() * focalX
+        val screenY = screenHeight * 0.5f - tan(Math.toRadians(deltaPitch.toDouble())).toFloat() * focalY
+        val normDist = (anchor.distanceMeters / GameUiState.MAX_SPAWN_DISTANCE_M).coerceIn(0.2f, 1.1f)
+        val radiusPx = (screenWidth * 0.11f / (0.65f + normDist * 0.7f)).coerceIn(28f, 64f)
 
         return ProjectedAnchor(
             anchor = anchor,
@@ -91,31 +100,33 @@ object GameMath {
     }
 
     /**
-     * Converts a tap position (screenX, screenY) on the live camera view back into 3D spherical
-     * world angles (yawDeg, pitchDeg) so players can place portals/drones/bandits right where they tap.
+     * Converts a tap inside the live camera view (when Deploy Mode is explicitly active)
+     * into real-world compass bearing (0..360°) and elevation angle.
      */
-    fun screenToWorldAngles(
+    fun screenToBearingAndElevation(
         screenX: Float,
         screenY: Float,
-        playerYawDeg: Float,
-        playerPitchDeg: Float,
+        cameraAzimuthDeg: Float,
+        cameraPitchDeg: Float,
         screenWidth: Float,
         screenHeight: Float,
     ): Pair<Float, Float> {
-        if (screenWidth <= 1f || screenHeight <= 1f) return playerYawDeg to playerPitchDeg
+        if (screenWidth <= 1f || screenHeight <= 1f) return cameraAzimuthDeg to cameraPitchDeg
 
         val halfH = Math.toRadians((HORIZONTAL_FOV_DEG * 0.5).toDouble())
-        val focalLengthPx = (screenWidth * 0.5f) / tan(halfH).toFloat()
+        val halfV = Math.toRadians((VERTICAL_FOV_DEG * 0.5).toDouble())
+        val focalX = (screenWidth * 0.5f) / tan(halfH).toFloat()
+        val focalY = (screenHeight * 0.5f) / tan(halfV).toFloat()
 
         val dx = screenX - screenWidth * 0.5f
         val dy = screenHeight * 0.5f - screenY
 
-        val relYawDeg = Math.toDegrees(atan((dx / focalLengthPx).toDouble())).toFloat()
-        val relPitchDeg = Math.toDegrees(atan((dy / focalLengthPx).toDouble())).toFloat()
+        val deltaAz = Math.toDegrees(kotlin.math.atan((dx / focalX).toDouble())).toFloat()
+        val deltaPitch = Math.toDegrees(kotlin.math.atan((dy / focalY).toDouble())).toFloat()
 
-        val worldYaw = OrientationTracker.wrapAngleDeg(playerYawDeg + relYawDeg)
-        val worldPitch = (playerPitchDeg + relPitchDeg).coerceIn(-24f, 30f)
-        return worldYaw to worldPitch
+        val bearing = OrientationTracker.normalizeAzimuth360(cameraAzimuthDeg + deltaAz)
+        val elevation = (cameraPitchDeg + deltaPitch).coerceIn(-24f, 30f)
+        return bearing to elevation
     }
 
     fun isInsideCrosshair(

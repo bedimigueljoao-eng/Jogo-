@@ -1,14 +1,32 @@
 <resources>
     <string name="app_name">Drone Hunter AR</string>
 
-    <!-- Permissão de Câmara -->
-    <string name="camera_permission_title">ACESSO À CÂMARA</string>
-    <string name="camera_permission_message">Drone Hunter AR usa a câmara traseira e os sensores de movimento para projetar drones hostis no espaço 360° à tua volta.</string>
-    <string name="camera_permission_denied_message">Permissão de câmara recusada. Concede acesso para ativar o visor tático de realidade aumentada.</string>
-    <string name="camera_permission_grant_button">PERMITIR CÂMARA</string>
+    <!-- Permissões de Câmara e Localização GPS -->
+    <string name="camera_permission_title">CÂMARA E GPS</string>
+    <string name="camera_permission_message">Drone Hunter AR usa a câmara traseira, a bússola do telemóvel e o GPS para posicionar drones e bandidos em coordenadas reais à tua volta.</string>
+    <string name="camera_permission_denied_message">Permissão de câmara recusada. Concede acesso para ativar a mira real e o mapa GPS à tua volta.</string>
+    <string name="camera_permission_grant_button">PERMITIR ACESSO</string>
     <string name="camera_permission_retry_button">PEDIR NOVAMENTE</string>
     <string name="camera_permission_settings_button">ABRIR DEFINIÇÕES</string>
     <string name="camera_fallback_notice">MODO TÁTICO OFFLINE</string>
+    <string name="location_acquiring_label">A OBTER GPS...</string>
+    <string name="location_permission_chip">ATIVAR GPS</string>
+    <string name="gps_active_label">GPS ATIVO</string>
+    <string name="gps_radius_label">RAIO: 15–80m</string>
+    <string name="fullscreen_map_title">MAPA TÁTICO GPS</string>
+    <string name="fullscreen_map_close_desc">Fechar mapa tático</string>
+    <string name="minimap_expand_desc">Expandir mapa GPS para ecrã inteiro</string>
+    <string name="hud_azimuth_label">AZIMUTE %1$d°</string>
+    <string name="sensor_mag_fallback_label">ACELERÓMETRO + BÚSSOLA</string>
+    <string name="zone_refreshed_title">NOVA ZONA GPS</string>
+    <string name="zone_refreshed_subtitle">INIMIGOS GERADOS À TUA VOLTA</string>
+    <string name="lock_on_fire_hint">ALVO NA MIRA · DISPARA!</string>
+    <string name="compass_n">N</string>
+    <string name="compass_e">E</string>
+    <string name="compass_s">S</string>
+    <string name="compass_w">O</string>
+    <string name="map_player_label">TU</string>
+    <string name="map_distance_meters">%1$dm</string>
 
     <!-- Ecrã Inicial -->
     <string name="game_title_top">DRONE HUNTER</string>

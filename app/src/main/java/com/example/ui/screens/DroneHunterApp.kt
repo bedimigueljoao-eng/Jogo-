@@ -9,7 +9,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,6 +60,7 @@ import com.example.game.GameUiState
 import com.example.sensor.TrackingSource
 import com.example.ui.components.BottomCombatControls
 import com.example.ui.components.DroneBattleCanvas
+import com.example.ui.components.FullScreenGpsMapOverlay
 import com.example.ui.components.TacticalCrosshair
 import com.example.ui.components.TopTacticalHud
 import com.example.ui.theme.AbyssBlack
@@ -91,17 +91,16 @@ fun DroneHunterApp(
     onSelectDeployType: (DeploySelection) -> Unit,
     onPlaceAt: (Float, Float) -> Unit,
     onExpandFrontier: () -> Unit,
+    onSetMapExpanded: (Boolean) -> Unit,
     onToggleSound: () -> Unit,
-    onRecenter: () -> Unit,
     onViewportChanged: (Float, Float) -> Unit,
-    onManualPan: (Float, Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BackHandler(enabled = state.phase != GamePhase.START) {
-        if (state.isDeployMode) {
-            onToggleDeployMode()
-        } else {
-            onReturnToMenu()
+    BackHandler(enabled = state.phase != GamePhase.START || state.isMapExpanded) {
+        when {
+            state.isMapExpanded -> onSetMapExpanded(false)
+            state.isDeployMode -> onToggleDeployMode()
+            else -> onReturnToMenu()
         }
     }
 
@@ -112,39 +111,32 @@ fun DroneHunterApp(
             .onSizeChanged { size ->
                 onViewportChanged(size.width.toFloat(), size.height.toFloat())
             }
-            .pointerInput(state.phase, state.isDeployMode) {
-                if (state.phase == GamePhase.PLAYING && state.isDeployMode) {
+            // NO drag/pan gestures anywhere! Tap only places items in explicit COLOCAR mode.
+            .pointerInput(state.phase, state.isDeployMode, state.isMapExpanded) {
+                if (state.phase == GamePhase.PLAYING && state.isDeployMode && !state.isMapExpanded) {
                     detectTapGestures { offset ->
                         onPlaceAt(offset.x, offset.y)
                     }
                 }
-            }
-            .pointerInput(state.phase) {
-                if (state.phase == GamePhase.PLAYING) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        onManualPan(-dragAmount.x * 0.14f, dragAmount.y * 0.11f)
-                    }
-                }
             },
     ) {
-        // 1. Live full-screen CameraX background filming the user's real space
+        // 1. Live full-screen CameraX background filming the real world
         CameraBackground(
             cameraGranted = cameraGranted,
-            yawDeg = state.yawDeg,
+            yawDeg = state.azimuthDeg,
             pitchDeg = state.pitchDeg,
         )
 
-        // 2. Ultra-light visor corner framing so the real room stays bright & clear during play
+        // 2. Ultra-light visor corner framing so the real environment stays crystal clear
         TacticalVisorFrame(isDimmed = state.phase != GamePhase.PLAYING)
 
-        // 3. AR Drone, Bandit, Warrior & Portal Canvas layer
-        if (state.phase != GamePhase.START) {
+        // 3. AR Drone, Bandit, Warrior, GPS Portal & Edge Arrow Canvas layer
+        if (state.phase != GamePhase.START && !state.isMapExpanded) {
             DroneBattleCanvas(state = state)
         }
 
-        // 4. Center animated Crosshair (hidden while tapping to place units in real space)
-        if (state.phase == GamePhase.PLAYING && !state.isDeployMode) {
+        // 4. Center animated Crosshair (turns red/yellow on target lock-on)
+        if (state.phase == GamePhase.PLAYING && !state.isDeployMode && !state.isMapExpanded) {
             TacticalCrosshair(
                 hasTargetLock = state.hasTargetLock,
                 isReloading = state.isReloading,
@@ -155,8 +147,8 @@ fun DroneHunterApp(
             )
         }
 
-        // 5. Wave / Frontier Announcement Banner
-        if (state.phase == GamePhase.PLAYING && state.waveBannerText != null && state.waveBannerAlpha > 0.01f) {
+        // 5. Wave / Frontier / New GPS Zone Banner
+        if (state.phase == GamePhase.PLAYING && !state.isMapExpanded && state.waveBannerText != null && state.waveBannerAlpha > 0.01f) {
             Surface(
                 color = TacticalPanelStrong.copy(alpha = 0.88f * state.waveBannerAlpha),
                 shape = RoundedCornerShape(14.dp),
@@ -189,7 +181,7 @@ fun DroneHunterApp(
 
         // 6. Active Gameplay HUD
         AnimatedVisibility(
-            visible = state.phase == GamePhase.PLAYING,
+            visible = state.phase == GamePhase.PLAYING && !state.isMapExpanded,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
@@ -202,8 +194,8 @@ fun DroneHunterApp(
                 TopTacticalHud(
                     state = state,
                     onToggleSound = onToggleSound,
-                    onRecenter = onRecenter,
                     onExpandFrontier = onExpandFrontier,
+                    onExpandMap = { onSetMapExpanded(true) },
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
 
@@ -218,7 +210,20 @@ fun DroneHunterApp(
             }
         }
 
-        // 7. Start Screen Overlay over slightly dimmed live camera
+        // 7. Fullscreen Tactical GPS Map Overlay (osmdroid OpenStreetMap + compass cone)
+        AnimatedVisibility(
+            visible = state.isMapExpanded,
+            enter = fadeIn() + scaleIn(initialScale = 0.94f),
+            exit = fadeOut() + scaleOut(targetScale = 0.96f),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            FullScreenGpsMapOverlay(
+                state = state,
+                onClose = { onSetMapExpanded(false) },
+            )
+        }
+
+        // 8. Start Screen Overlay
         AnimatedVisibility(
             visible = state.phase == GamePhase.START,
             enter = fadeIn() + scaleIn(initialScale = 0.96f),
@@ -228,13 +233,14 @@ fun DroneHunterApp(
             StartMenuOverlay(
                 highScore = state.highScore,
                 trackingSource = state.trackingSource,
+                hasGpsFix = state.hasGpsFix,
                 onPlay = onStartGame,
             )
         }
 
-        // 8. Game Over Overlay
+        // 9. Game Over Overlay
         AnimatedVisibility(
-            visible = state.phase == GamePhase.GAME_OVER,
+            visible = state.phase == GamePhase.GAME_OVER && !state.isMapExpanded,
             enter = fadeIn() + scaleIn(initialScale = 0.94f),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
@@ -251,7 +257,6 @@ fun DroneHunterApp(
 @Composable
 private fun TacticalVisorFrame(isDimmed: Boolean) {
     Canvas(modifier = Modifier.fillMaxSize()) {
-        // Keep the live room crystal clear during gameplay; only dim gently on menus
         if (isDimmed) {
             drawRect(
                 brush = Brush.radialGradient(
@@ -278,7 +283,6 @@ private fun TacticalVisorFrame(isDimmed: Boolean) {
             )
         }
 
-        // Crisp visor corner brackets
         val pad = 16.dp.toPx()
         val len = 22.dp.toPx()
         val stroke = 1.5.dp.toPx()
@@ -299,6 +303,7 @@ private fun TacticalVisorFrame(isDimmed: Boolean) {
 private fun StartMenuOverlay(
     highScore: Int,
     trackingSource: TrackingSource,
+    hasGpsFix: Boolean,
     onPlay: () -> Unit,
 ) {
     Box(
@@ -307,35 +312,51 @@ private fun StartMenuOverlay(
             .safeDrawingPadding()
             .padding(horizontal = 24.dp, vertical = 20.dp),
     ) {
-        Surface(
-            color = TacticalPanel,
-            shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(1.dp, TacticalBorder),
+        Row(
             modifier = Modifier.align(Alignment.TopCenter),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Surface(
+                color = TacticalPanel,
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, TacticalBorder),
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Sensors,
-                    contentDescription = null,
-                    tint = if (trackingSource == TrackingSource.ROTATION_VECTOR) NeonGreen else NeonCyan,
-                    modifier = Modifier.size(16.dp),
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Sensors,
+                        contentDescription = null,
+                        tint = if (trackingSource == TrackingSource.ROTATION_VECTOR) NeonGreen else NeonCyan,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = stringResource(
+                            when (trackingSource) {
+                                TrackingSource.ROTATION_VECTOR -> R.string.sensor_ready_label
+                                TrackingSource.ACCEL_MAGNETOMETER -> R.string.sensor_mag_fallback_label
+                                TrackingSource.UNAVAILABLE -> R.string.sensor_fallback_label
+                            }
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NeonGreen,
+                    )
+                }
+            }
+            Surface(
+                color = TacticalPanel,
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, if (hasGpsFix) NeonGreen else WarningAmber),
+            ) {
                 Text(
                     text = stringResource(
-                        if (trackingSource == TrackingSource.ROTATION_VECTOR ||
-                            trackingSource == TrackingSource.GAME_ROTATION_VECTOR
-                        ) {
-                            R.string.sensor_ready_label
-                        } else {
-                            R.string.sensor_fallback_label
-                        }
+                        if (hasGpsFix) R.string.gps_active_label else R.string.location_acquiring_label
                     ),
                     style = MaterialTheme.typography.labelSmall,
-                    color = NeonGreen,
+                    color = if (hasGpsFix) NeonGreen else WarningAmber,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
         }
@@ -418,7 +439,6 @@ private fun StartMenuOverlay(
                 }
             }
 
-            // Expanded intel legend showing Drones + Bandits + Warriors
             Surface(
                 color = TacticalPanel,
                 shape = RoundedCornerShape(16.dp),

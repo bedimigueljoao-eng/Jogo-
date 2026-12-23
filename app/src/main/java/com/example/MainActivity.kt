@@ -35,10 +35,15 @@ class MainActivity : ComponentActivity() {
 
     private val gameViewModel: GameViewModel by viewModels()
 
+    private val requiredPermissions = arrayOf(
+        Manifest.permission.CAMERA,
+        Manifest.permission.ACCESS_FINE_LOCATION,
+        Manifest.permission.ACCESS_COARSE_LOCATION,
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Keep screen awake during AR gameplay
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         enableEdgeToEdge(
@@ -62,30 +67,33 @@ class MainActivity : ComponentActivity() {
                 }
                 var permissionDenied by remember { mutableStateOf(false) }
 
-                val permissionLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.RequestPermission(),
-                ) { granted ->
-                    hasCameraPermission = granted
-                    permissionDenied = !granted
+                val permissionsLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions(),
+                ) { results ->
+                    val camOk = results[Manifest.permission.CAMERA] == true ||
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED
+                    hasCameraPermission = camOk
+                    permissionDenied = !camOk
+                    if (camOk) {
+                        gameViewModel.startSensorsAndGps()
+                    }
                 }
 
-                // Re-check camera permission & manage sensor lifecycle on resume/pause
                 DisposableEffect(lifecycleOwner) {
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
                             Lifecycle.Event.ON_RESUME -> {
-                                val granted = ContextCompat.checkSelfPermission(
+                                val camOk = ContextCompat.checkSelfPermission(
                                     context,
                                     Manifest.permission.CAMERA,
                                 ) == PackageManager.PERMISSION_GRANTED
-                                hasCameraPermission = granted
-                                if (granted) {
-                                    permissionDenied = false
-                                }
-                                gameViewModel.startSensors()
+                                hasCameraPermission = camOk
+                                if (camOk) permissionDenied = false
+                                gameViewModel.startSensorsAndGps()
                             }
                             Lifecycle.Event.ON_PAUSE -> {
-                                gameViewModel.stopSensors()
+                                gameViewModel.stopSensorsAndGps()
                             }
                             else -> Unit
                         }
@@ -93,14 +101,17 @@ class MainActivity : ComponentActivity() {
                     lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose {
                         lifecycleOwner.lifecycle.removeObserver(observer)
-                        gameViewModel.stopSensors()
+                        gameViewModel.stopSensorsAndGps()
                     }
                 }
 
-                // Request camera permission cleanly once on first launch if not granted
+                // Request Camera + Fine/Coarse Location together on launch
                 LaunchedEffect(Unit) {
-                    if (!hasCameraPermission) {
-                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                    val missing = requiredPermissions.any { perm ->
+                        ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
+                    }
+                    if (missing) {
+                        permissionsLauncher.launch(requiredPermissions)
                     }
                 }
 
@@ -116,16 +127,15 @@ class MainActivity : ComponentActivity() {
                         onSelectDeployType = gameViewModel::selectDeployType,
                         onPlaceAt = gameViewModel::placeAtScreenPoint,
                         onExpandFrontier = gameViewModel::expandFrontier,
+                        onSetMapExpanded = gameViewModel::setMapExpanded,
                         onToggleSound = gameViewModel::toggleSound,
-                        onRecenter = gameViewModel::recenterSensors,
                         onViewportChanged = gameViewModel::setViewportSize,
-                        onManualPan = gameViewModel::applyManualPan,
                     )
                 } else {
                     PermissionScreen(
                         wasDenied = permissionDenied,
                         onRequestPermission = {
-                            permissionLauncher.launch(Manifest.permission.CAMERA)
+                            permissionsLauncher.launch(requiredPermissions)
                         },
                         onOpenSettings = {
                             val intent = Intent(
