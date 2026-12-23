@@ -554,39 +554,51 @@ private fun OsmTacticalMapBackground(
 ) {
     val context = LocalContext.current
     val mapView = remember(context) {
-        Configuration.getInstance().userAgentValue = context.packageName
-        MapView(context).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
-            setMultiTouchControls(interactive)
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            isTilesScaledToDpi = true
-            // Dark inverted cyan-tinted matrix for sleek military night-vision map style
-            val matrix = ColorMatrix(
-                floatArrayOf(
-                    -0.35f, 0f, 0f, 0f, 80f,
-                    0f, -0.55f, 0f, 0f, 155f,
-                    0f, 0f, -0.65f, 0f, 190f,
-                    0f, 0f, 0f, 1f, 0f,
+        runCatching {
+            val baseDir = java.io.File(context.cacheDir, "osmdroid").apply { mkdirs() }
+            val tileCache = java.io.File(baseDir, "tiles").apply { mkdirs() }
+            Configuration.getInstance().apply {
+                userAgentValue = context.packageName
+                osmdroidBasePath = baseDir
+                osmdroidTileCache = tileCache
+            }
+            MapView(context).apply {
+                setTileSource(TileSourceFactory.MAPNIK)
+                setMultiTouchControls(interactive)
+                zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+                isTilesScaledToDpi = true
+                // Dark inverted cyan-tinted matrix for sleek military night-vision map style
+                val matrix = ColorMatrix(
+                    floatArrayOf(
+                        -0.35f, 0f, 0f, 0f, 80f,
+                        0f, -0.55f, 0f, 0f, 155f,
+                        0f, 0f, -0.65f, 0f, 190f,
+                        0f, 0f, 0f, 1f, 0f,
+                    )
                 )
-            )
-            overlayManager.tilesOverlay.setColorFilter(ColorMatrixColorFilter(matrix))
-        }
+                overlayManager.tilesOverlay.setColorFilter(ColorMatrixColorFilter(matrix))
+            }
+        }.getOrNull()
     }
 
+    if (mapView == null) return
+
     DisposableEffect(mapView) {
-        mapView.onResume()
+        runCatching { mapView.onResume() }
         onDispose {
-            mapView.onPause()
-            mapView.onDetach()
+            runCatching { mapView.onPause() }
+            runCatching { mapView.onDetach() }
         }
     }
 
     AndroidView(
         factory = { mapView },
         update = { view ->
-            view.controller.setZoom(zoomLevel)
-            view.controller.setCenter(GeoPoint(latitude, longitude))
-            view.mapOrientation = mapOrientationDeg
+            runCatching {
+                view.controller.setZoom(zoomLevel)
+                view.controller.setCenter(GeoPoint(latitude, longitude))
+                view.mapOrientation = mapOrientationDeg
+            }
         },
         modifier = modifier,
     )

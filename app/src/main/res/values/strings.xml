@@ -98,6 +98,10 @@
     <string name="ar_tracking_hint">MOVE O TELEMÓVEL DEVAGAR</string>
     <string name="ar_unavailable_title">ARCORE INDISPONÍVEL</string>
     <string name="ar_unavailable_message">Este dispositivo não tem suporte ARCore ativo ou o Google Play Services para RA precisa de atualização.</string>
+    <string name="ar_checking_status">A VERIFICAR ARCORE...</string>
+    <string name="ar_install_button">INSTALAR / ATUALIZAR ARCORE</string>
+    <string name="ar_retry_button">TENTAR NOVAMENTE</string>
+    <string name="ar_camera_busy_message">Não foi possível abrir a câmara para ARCore (pode estar a ser usada por outra app ou chamada).</string>
     <string name="ar_locked_distance">ALVO %.1fm · DISPARA!</string>
     <string name="ar_glb_loaded">MODELO 3D: drone.glb</string>
     <string name="ar_procedural_loaded">MODELO 3D: PBR</string>

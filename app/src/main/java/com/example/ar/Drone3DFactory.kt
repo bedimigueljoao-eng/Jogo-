@@ -103,9 +103,11 @@ class Drone3DFactory(
             roughness = 0.14f,
             reflectance = 0.9f,
         ).also { instance ->
-            // Best-effort Filament emissive boost if the compiled shader exposes it
+            // Guard parameter existence to avoid Filament native panic/abort when shader lacks it
             runCatching {
-                instance.setParameter("emissiveFactor", color.red, color.green, color.blue)
+                if (instance.material.hasParameter("emissiveFactor")) {
+                    instance.setParameter("emissiveFactor", color.red, color.green, color.blue)
+                }
             }
         }
     }

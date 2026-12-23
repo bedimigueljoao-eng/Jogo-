@@ -39,6 +39,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -102,13 +106,15 @@ fun DroneHunterApp(
         }
     }
 
+    var isArBlocked by remember { mutableStateOf(false) }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(AbyssBlack)
             // Zero drag/pan gestures! Tap only anchors new 3D objects in explicit COLOCAR mode.
-            .pointerInput(state.phase, state.isDeployMode, state.isMapExpanded) {
-                if (state.phase == GamePhase.PLAYING && state.isDeployMode && !state.isMapExpanded) {
+            .pointerInput(state.phase, state.isDeployMode, state.isMapExpanded, isArBlocked) {
+                if (!isArBlocked && state.phase == GamePhase.PLAYING && state.isDeployMode && !state.isMapExpanded) {
                     detectTapGestures { offset ->
                         onPlaceAt(offset.x, offset.y)
                     }
@@ -123,19 +129,22 @@ fun DroneHunterApp(
             expandTriggerId = state.expandTriggerId,
             placeRequest = state.placeRequest,
             callbacks = arCallbacks,
+            onArBlockedChanged = { isArBlocked = it },
             modifier = Modifier.fillMaxSize(),
         )
 
         // 2. Ultra-light visor corner framing
-        TacticalVisorFrame(isDimmed = state.phase != GamePhase.PLAYING)
+        if (!isArBlocked) {
+            TacticalVisorFrame(isDimmed = state.phase != GamePhase.PLAYING)
+        }
 
         // 3. Minimal transparent overlay for off-screen edge arrows & damage flash
-        if (state.phase == GamePhase.PLAYING && !state.isMapExpanded) {
+        if (!isArBlocked && state.phase == GamePhase.PLAYING && !state.isMapExpanded) {
             ArEdgeIndicatorsOverlay(state = state)
         }
 
         // 4. Center animated 3D raycast crosshair (turns red/yellow on 3D target lock-on)
-        if (state.phase == GamePhase.PLAYING && !state.isDeployMode && !state.isMapExpanded) {
+        if (!isArBlocked && state.phase == GamePhase.PLAYING && !state.isDeployMode && !state.isMapExpanded) {
             TacticalCrosshair(
                 hasTargetLock = state.hasTargetLock,
                 isReloading = state.isReloading,
@@ -147,7 +156,7 @@ fun DroneHunterApp(
         }
 
         // 5. Wave / Frontier / Calibration Banner
-        if (state.phase == GamePhase.PLAYING && !state.isMapExpanded && !state.isArTracking) {
+        if (!isArBlocked && state.phase == GamePhase.PLAYING && !state.isMapExpanded && !state.isArTracking) {
             Surface(
                 color = TacticalPanelStrong,
                 shape = RoundedCornerShape(14.dp),
@@ -172,7 +181,7 @@ fun DroneHunterApp(
                     )
                 }
             }
-        } else if (state.phase == GamePhase.PLAYING && !state.isMapExpanded && state.waveBannerText != null && state.waveBannerAlpha > 0.01f) {
+        } else if (!isArBlocked && state.phase == GamePhase.PLAYING && !state.isMapExpanded && state.waveBannerText != null && state.waveBannerAlpha > 0.01f) {
             Surface(
                 color = TacticalPanelStrong.copy(alpha = 0.88f * state.waveBannerAlpha),
                 shape = RoundedCornerShape(14.dp),
@@ -205,7 +214,7 @@ fun DroneHunterApp(
 
         // 6. Active Gameplay HUD
         AnimatedVisibility(
-            visible = state.phase == GamePhase.PLAYING && !state.isMapExpanded,
+            visible = !isArBlocked && state.phase == GamePhase.PLAYING && !state.isMapExpanded,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
@@ -236,7 +245,7 @@ fun DroneHunterApp(
 
         // 7. Fullscreen Tactical GPS Map Overlay
         AnimatedVisibility(
-            visible = state.isMapExpanded,
+            visible = !isArBlocked && state.isMapExpanded,
             enter = fadeIn() + scaleIn(initialScale = 0.94f),
             exit = fadeOut() + scaleOut(targetScale = 0.96f),
             modifier = Modifier.fillMaxSize(),
@@ -249,7 +258,7 @@ fun DroneHunterApp(
 
         // 8. Start Screen Overlay
         AnimatedVisibility(
-            visible = state.phase == GamePhase.START,
+            visible = !isArBlocked && state.phase == GamePhase.START,
             enter = fadeIn() + scaleIn(initialScale = 0.96f),
             exit = fadeOut() + scaleOut(targetScale = 1.04f),
             modifier = Modifier.fillMaxSize(),
@@ -265,7 +274,7 @@ fun DroneHunterApp(
 
         // 9. Game Over Overlay
         AnimatedVisibility(
-            visible = state.phase == GamePhase.GAME_OVER && !state.isMapExpanded,
+            visible = !isArBlocked && state.phase == GamePhase.GAME_OVER && !state.isMapExpanded,
             enter = fadeIn() + scaleIn(initialScale = 0.94f),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
