@@ -1,0 +1,123 @@
+package com.example.ui.components
+
+import android.graphics.Paint
+import android.graphics.Typeface
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.unit.dp
+import com.example.game.DroneType
+import com.example.game.GameUiState
+import com.example.ui.theme.BanditMagenta
+import com.example.ui.theme.DangerRed
+import com.example.ui.theme.DroneAssaultOrange
+import com.example.ui.theme.DroneHeavyAmber
+import com.example.ui.theme.DroneScoutCyan
+import com.example.ui.theme.EnemyLaserRed
+import com.example.ui.theme.WarriorEmerald
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Lightweight transparent overlay strictly for off-screen edge directional arrows
+ * (showing ARCore real meters) and the red shield-damage vignette.
+ * Zero 2D drones are drawn here — all enemies, lasers, and explosions are 3D Filament nodes!
+ */
+@Composable
+fun ArEdgeIndicatorsOverlay(
+    state: GameUiState,
+    modifier: Modifier = Modifier,
+) {
+    val labelPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+    }
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val margin = 24.dp.toPx()
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+
+        for (item in state.offScreenIndicators.take(6)) {
+            val color = when {
+                item.isCharging -> EnemyLaserRed
+                item.type == DroneType.SCOUT -> DroneScoutCyan
+                item.type == DroneType.ASSAULT -> DroneAssaultOrange
+                item.type == DroneType.BANDIT -> BanditMagenta
+                item.type == DroneType.WARRIOR -> WarriorEmerald
+                else -> DroneHeavyAmber
+            }
+
+            val angleDeg = Math.toDegrees(
+                atan2(-item.deltaPitchDeg.toDouble(), item.deltaAzimuthDeg.toDouble())
+            ).toFloat()
+            val rad = angleDeg * (PI / 180.0)
+            val dx = cos(rad).toFloat()
+            val dy = sin(rad).toFloat()
+
+            val maxX = cx - margin
+            val maxY = cy - 110.dp.toPx()
+            val scaleX = if (abs(dx) > 0.001f) maxX / abs(dx) else Float.MAX_VALUE
+            val scaleY = if (abs(dy) > 0.001f) maxY / abs(dy) else Float.MAX_VALUE
+            val t = minOf(scaleX, scaleY)
+            val ax = cx + dx * t
+            val ay = cy + dy * t
+
+            rotate(degrees = angleDeg, pivot = Offset(ax, ay)) {
+                val chevron = Path().apply {
+                    moveTo(ax + 14.dp.toPx(), ay)
+                    lineTo(ax - 7.dp.toPx(), ay - 9.dp.toPx())
+                    lineTo(ax - 2.dp.toPx(), ay)
+                    lineTo(ax - 7.dp.toPx(), ay + 9.dp.toPx())
+                    close()
+                }
+                drawPath(chevron, color = color.copy(alpha = 0.92f))
+            }
+
+            labelPaint.color = android.graphics.Color.argb(240, 235, 250, 255)
+            labelPaint.textSize = 10.dp.toPx()
+            drawContext.canvas.nativeCanvas.drawText(
+                "%.1fm".format(item.distanceMeters),
+                ax,
+                ay + 18.dp.toPx(),
+                labelPaint,
+            )
+        }
+
+        // Red damage edge vignette on hit or low shield
+        val lowShieldPulse = if (state.shield in 1..30) {
+            0.16f + 0.14f * ((sin(state.frameTick * 0.22f) + 1f) * 0.5f)
+        } else {
+            0f
+        }
+        val dangerAlpha = (state.damageFlash * 0.62f + lowShieldPulse).coerceIn(0f, 0.72f)
+        if (dangerAlpha > 0.01f) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color.Transparent,
+                        DangerRed.copy(alpha = dangerAlpha * 0.65f),
+                        DangerRed.copy(alpha = dangerAlpha),
+                    ),
+                    center = Offset(cx, cy),
+                    radius = size.maxDimension * 0.62f,
+                ),
+                size = size,
+            )
+        }
+    }
+}

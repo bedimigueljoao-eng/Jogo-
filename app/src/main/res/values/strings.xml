@@ -92,9 +92,18 @@
     <string name="expand_frontier_button">EXPANDIR</string>
     <string name="hud_deploy_desc">Posicionar drones e bandidos no ambiente</string>
     <string name="hud_expand_desc">Expandir fronteira de combate</string>
-    <string name="hud_clear_room_hint">CÂMARA AO VIVO ATIVA</string>
+    <string name="hud_clear_room_hint">ARCORE 6DoF ATIVO</string>
+    <string name="ar_tracking_ready">AR 6DoF ATIVO</string>
+    <string name="ar_tracking_initializing">A CALIBRAR AR...</string>
+    <string name="ar_tracking_hint">MOVE O TELEMÓVEL DEVAGAR</string>
+    <string name="ar_unavailable_title">ARCORE INDISPONÍVEL</string>
+    <string name="ar_unavailable_message">Este dispositivo não tem suporte ARCore ativo ou o Google Play Services para RA precisa de atualização.</string>
+    <string name="ar_locked_distance">ALVO %.1fm · DISPARA!</string>
+    <string name="ar_glb_loaded">MODELO 3D: drone.glb</string>
+    <string name="ar_procedural_loaded">MODELO 3D: PBR</string>
+    <string name="ar_spawn_distance_hint">3D: 2–8m · GPS: 15–80m</string>
 
     <!-- Descrições de acessibilidade -->
-    <string name="radar_content_desc">Radar tático indicando a direção dos drones e guerreiros</string>
-    <string name="crosshair_content_desc">Mira central tática</string>
+    <string name="radar_content_desc">Mapa tático GPS indicando drones 3D próximos e inimigos distantes</string>
+    <string name="crosshair_content_desc">Mira central tática 3D</string>
 </resources>

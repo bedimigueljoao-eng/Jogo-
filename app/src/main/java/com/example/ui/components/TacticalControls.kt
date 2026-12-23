@@ -443,7 +443,11 @@ fun BottomCombatControls(
                         border = BorderStroke(1.5.dp, WarningAmber),
                     ) {
                         Text(
-                            text = stringResource(R.string.lock_on_fire_hint),
+                            text = if (state.lockedDistanceMeters > 0f) {
+                                stringResource(R.string.ar_locked_distance, state.lockedDistanceMeters)
+                            } else {
+                                stringResource(R.string.lock_on_fire_hint)
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = WarningAmber,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),

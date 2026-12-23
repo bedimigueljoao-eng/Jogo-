@@ -45,7 +45,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -53,13 +52,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.camera.CameraBackground
+import com.example.ar.ArCombatCallbacks
+import com.example.ar.DroneArSceneView
 import com.example.game.DeploySelection
 import com.example.game.GamePhase
 import com.example.game.GameUiState
-import com.example.sensor.TrackingSource
+import com.example.ui.components.ArEdgeIndicatorsOverlay
 import com.example.ui.components.BottomCombatControls
-import com.example.ui.components.DroneBattleCanvas
 import com.example.ui.components.FullScreenGpsMapOverlay
 import com.example.ui.components.TacticalCrosshair
 import com.example.ui.components.TopTacticalHud
@@ -82,7 +81,7 @@ import com.example.ui.theme.WarriorEmerald
 @Composable
 fun DroneHunterApp(
     state: GameUiState,
-    cameraGranted: Boolean,
+    arCallbacks: ArCombatCallbacks,
     onStartGame: () -> Unit,
     onReturnToMenu: () -> Unit,
     onFire: () -> Unit,
@@ -93,7 +92,6 @@ fun DroneHunterApp(
     onExpandFrontier: () -> Unit,
     onSetMapExpanded: (Boolean) -> Unit,
     onToggleSound: () -> Unit,
-    onViewportChanged: (Float, Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(enabled = state.phase != GamePhase.START || state.isMapExpanded) {
@@ -108,10 +106,7 @@ fun DroneHunterApp(
         modifier = modifier
             .fillMaxSize()
             .background(AbyssBlack)
-            .onSizeChanged { size ->
-                onViewportChanged(size.width.toFloat(), size.height.toFloat())
-            }
-            // NO drag/pan gestures anywhere! Tap only places items in explicit COLOCAR mode.
+            // Zero drag/pan gestures! Tap only anchors new 3D objects in explicit COLOCAR mode.
             .pointerInput(state.phase, state.isDeployMode, state.isMapExpanded) {
                 if (state.phase == GamePhase.PLAYING && state.isDeployMode && !state.isMapExpanded) {
                     detectTapGestures { offset ->
@@ -120,22 +115,26 @@ fun DroneHunterApp(
                 }
             },
     ) {
-        // 1. Live full-screen CameraX background filming the real world
-        CameraBackground(
-            cameraGranted = cameraGranted,
-            yawDeg = state.azimuthDeg,
-            pitchDeg = state.pitchDeg,
+        // 1. Full-screen real 6DoF Google ARCore + SceneView 3D world
+        DroneArSceneView(
+            state = state,
+            fireTriggerId = state.fireTriggerId,
+            resetTriggerId = state.resetTriggerId,
+            expandTriggerId = state.expandTriggerId,
+            placeRequest = state.placeRequest,
+            callbacks = arCallbacks,
+            modifier = Modifier.fillMaxSize(),
         )
 
-        // 2. Ultra-light visor corner framing so the real environment stays crystal clear
+        // 2. Ultra-light visor corner framing
         TacticalVisorFrame(isDimmed = state.phase != GamePhase.PLAYING)
 
-        // 3. AR Drone, Bandit, Warrior, GPS Portal & Edge Arrow Canvas layer
-        if (state.phase != GamePhase.START && !state.isMapExpanded) {
-            DroneBattleCanvas(state = state)
+        // 3. Minimal transparent overlay for off-screen edge arrows & damage flash
+        if (state.phase == GamePhase.PLAYING && !state.isMapExpanded) {
+            ArEdgeIndicatorsOverlay(state = state)
         }
 
-        // 4. Center animated Crosshair (turns red/yellow on target lock-on)
+        // 4. Center animated 3D raycast crosshair (turns red/yellow on 3D target lock-on)
         if (state.phase == GamePhase.PLAYING && !state.isDeployMode && !state.isMapExpanded) {
             TacticalCrosshair(
                 hasTargetLock = state.hasTargetLock,
@@ -147,8 +146,33 @@ fun DroneHunterApp(
             )
         }
 
-        // 5. Wave / Frontier / New GPS Zone Banner
-        if (state.phase == GamePhase.PLAYING && !state.isMapExpanded && state.waveBannerText != null && state.waveBannerAlpha > 0.01f) {
+        // 5. Wave / Frontier / Calibration Banner
+        if (state.phase == GamePhase.PLAYING && !state.isMapExpanded && !state.isArTracking) {
+            Surface(
+                color = TacticalPanelStrong,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, WarningAmber),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(top = 180.dp),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = stringResource(R.string.ar_tracking_initializing),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = WarningAmber,
+                    )
+                    Text(
+                        text = stringResource(R.string.ar_tracking_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                }
+            }
+        } else if (state.phase == GamePhase.PLAYING && !state.isMapExpanded && state.waveBannerText != null && state.waveBannerAlpha > 0.01f) {
             Surface(
                 color = TacticalPanelStrong.copy(alpha = 0.88f * state.waveBannerAlpha),
                 shape = RoundedCornerShape(14.dp),
@@ -210,7 +234,7 @@ fun DroneHunterApp(
             }
         }
 
-        // 7. Fullscreen Tactical GPS Map Overlay (osmdroid OpenStreetMap + compass cone)
+        // 7. Fullscreen Tactical GPS Map Overlay
         AnimatedVisibility(
             visible = state.isMapExpanded,
             enter = fadeIn() + scaleIn(initialScale = 0.94f),
@@ -232,7 +256,8 @@ fun DroneHunterApp(
         ) {
             StartMenuOverlay(
                 highScore = state.highScore,
-                trackingSource = state.trackingSource,
+                isArTracking = state.isArTracking,
+                hasGlbModel = state.hasGlbModel,
                 hasGpsFix = state.hasGpsFix,
                 onPlay = onStartGame,
             )
@@ -261,24 +286,12 @@ private fun TacticalVisorFrame(isDimmed: Boolean) {
             drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        AbyssBlack.copy(alpha = 0.25f),
-                        AbyssBlack.copy(alpha = 0.56f),
-                        AbyssBlack.copy(alpha = 0.74f),
+                        AbyssBlack.copy(alpha = 0.20f),
+                        AbyssBlack.copy(alpha = 0.52f),
+                        AbyssBlack.copy(alpha = 0.72f),
                     ),
                     center = Offset(size.width * 0.5f, size.height * 0.5f),
                     radius = size.maxDimension * 0.68f,
-                )
-            )
-        } else {
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        Color.Transparent,
-                        AbyssBlack.copy(alpha = 0.20f),
-                    ),
-                    center = Offset(size.width * 0.5f, size.height * 0.5f),
-                    radius = size.maxDimension * 0.72f,
                 )
             )
         }
@@ -302,7 +315,8 @@ private fun TacticalVisorFrame(isDimmed: Boolean) {
 @Composable
 private fun StartMenuOverlay(
     highScore: Int,
-    trackingSource: TrackingSource,
+    isArTracking: Boolean,
+    hasGlbModel: Boolean,
     hasGpsFix: Boolean,
     onPlay: () -> Unit,
 ) {
@@ -319,7 +333,7 @@ private fun StartMenuOverlay(
             Surface(
                 color = TacticalPanel,
                 shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, TacticalBorder),
+                border = BorderStroke(1.dp, if (isArTracking) NeonGreen else NeonCyan),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -329,19 +343,15 @@ private fun StartMenuOverlay(
                     Icon(
                         imageVector = Icons.Filled.Sensors,
                         contentDescription = null,
-                        tint = if (trackingSource == TrackingSource.ROTATION_VECTOR) NeonGreen else NeonCyan,
+                        tint = if (isArTracking) NeonGreen else NeonCyan,
                         modifier = Modifier.size(15.dp),
                     )
                     Text(
                         text = stringResource(
-                            when (trackingSource) {
-                                TrackingSource.ROTATION_VECTOR -> R.string.sensor_ready_label
-                                TrackingSource.ACCEL_MAGNETOMETER -> R.string.sensor_mag_fallback_label
-                                TrackingSource.UNAVAILABLE -> R.string.sensor_fallback_label
-                            }
+                            if (isArTracking) R.string.ar_tracking_ready else R.string.ar_tracking_initializing
                         ),
                         style = MaterialTheme.typography.labelSmall,
-                        color = NeonGreen,
+                        color = if (isArTracking) NeonGreen else NeonCyan,
                     )
                 }
             }
@@ -380,30 +390,28 @@ private fun StartMenuOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .width(42.dp)
-                            .height(2.dp)
-                            .background(NeonCyan),
-                    )
+                    Box(modifier = Modifier.width(42.dp).height(2.dp).background(NeonCyan))
                     Text(
                         text = stringResource(R.string.game_title_ar),
                         style = MaterialTheme.typography.displayMedium,
                         color = NeonGreen,
                     )
-                    Box(
-                        modifier = Modifier
-                            .width(42.dp)
-                            .height(2.dp)
-                            .background(NeonCyan),
-                    )
+                    Box(modifier = Modifier.width(42.dp).height(2.dp).background(NeonCyan))
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = stringResource(R.string.game_subtitle),
+                    text = stringResource(R.string.ar_spawn_distance_hint),
                     style = MaterialTheme.typography.labelSmall,
                     color = NeonCyan,
                     textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(
+                        if (hasGlbModel) R.string.ar_glb_loaded else R.string.ar_procedural_loaded
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
                 )
             }
 
@@ -488,11 +496,7 @@ private fun StartMenuOverlay(
 }
 
 @Composable
-private fun DroneLegendRow(
-    color: Color,
-    name: String,
-    info: String,
-) {
+private fun DroneLegendRow(color: Color, name: String, info: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -502,22 +506,10 @@ private fun DroneLegendRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(9.dp)
-                    .background(color, CircleShape),
-            )
-            Text(
-                text = name,
-                style = MaterialTheme.typography.titleMedium,
-                color = color,
-            )
+            Box(modifier = Modifier.size(9.dp).background(color, CircleShape))
+            Text(text = name, style = MaterialTheme.typography.titleMedium, color = color)
         }
-        Text(
-            text = info,
-            style = MaterialTheme.typography.labelSmall,
-            color = TextSecondary,
-        )
+        Text(text = info, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
     }
 }
 
@@ -539,33 +531,16 @@ private fun GameOverOverlay(
             color = TacticalPanelStrong,
             shape = RoundedCornerShape(22.dp),
             border = BorderStroke(1.5.dp, DangerRed.copy(alpha = 0.85f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 420.dp),
+            modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp),
         ) {
             Column(
                 modifier = Modifier.padding(26.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Warning,
-                    contentDescription = null,
-                    tint = DangerRed,
-                    modifier = Modifier.size(44.dp),
-                )
-
-                Text(
-                    text = stringResource(R.string.game_over_title),
-                    style = MaterialTheme.typography.displayMedium,
-                    color = DangerRed,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    text = stringResource(R.string.game_over_subtitle),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
-                )
+                Icon(Icons.Filled.Warning, contentDescription = null, tint = DangerRed, modifier = Modifier.size(44.dp))
+                Text(stringResource(R.string.game_over_title), style = MaterialTheme.typography.displayMedium, color = DangerRed, textAlign = TextAlign.Center)
+                Text(stringResource(R.string.game_over_subtitle), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
 
                 if (state.isNewRecord) {
                     Surface(
@@ -578,17 +553,8 @@ private fun GameOverOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.EmojiEvents,
-                                contentDescription = null,
-                                tint = WarningAmber,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.new_record_badge),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = WarningAmber,
-                            )
+                            Icon(Icons.Filled.EmojiEvents, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(16.dp))
+                            Text(stringResource(R.string.new_record_badge), style = MaterialTheme.typography.labelSmall, color = WarningAmber)
                         }
                     }
                 }
@@ -605,11 +571,7 @@ private fun GameOverOverlay(
                         modifier = Modifier.padding(vertical = 14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text(
-                            text = stringResource(R.string.final_score_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
-                        )
+                        Text(stringResource(R.string.final_score_label), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                         Text(
                             text = state.score.toString().padStart(5, '0'),
                             style = MaterialTheme.typography.displayMedium,
@@ -623,66 +585,31 @@ private fun GameOverOverlay(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    StatTile(
-                        label = stringResource(R.string.wave_reached_label),
-                        value = "${state.wave}",
-                        valueColor = NeonGreen,
-                        modifier = Modifier.weight(1f),
-                    )
-                    StatTile(
-                        label = stringResource(R.string.drones_destroyed_label),
-                        value = "${state.dronesDestroyed}",
-                        valueColor = NeonCyan,
-                        modifier = Modifier.weight(1f),
-                    )
-                    StatTile(
-                        label = stringResource(R.string.high_score_label),
-                        value = "${state.highScore}",
-                        valueColor = WarningAmber,
-                        modifier = Modifier.weight(1f),
-                    )
+                    StatTile(stringResource(R.string.wave_reached_label), "${state.wave}", NeonGreen, Modifier.weight(1f))
+                    StatTile(stringResource(R.string.drones_destroyed_label), "${state.dronesDestroyed}", NeonCyan, Modifier.weight(1f))
+                    StatTile(stringResource(R.string.high_score_label), "${state.highScore}", WarningAmber, Modifier.weight(1f))
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Button(
                     onClick = onPlayAgain,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = NeonGreen,
-                        contentColor = AbyssBlack,
-                    ),
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen, contentColor = AbyssBlack),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                        .testTag("play_again_button"),
+                    modifier = Modifier.fillMaxWidth().height(54.dp).testTag("play_again_button"),
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Replay,
-                        contentDescription = null,
-                        modifier = Modifier.size(22.dp),
-                    )
+                    Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(22.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.play_again_button),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+                    Text(stringResource(R.string.play_again_button), style = MaterialTheme.typography.labelLarge)
                 }
 
                 OutlinedButton(
                     onClick = onMenu,
                     border = BorderStroke(1.dp, TacticalBorder),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("menu_button"),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("menu_button"),
                 ) {
-                    Text(
-                        text = stringResource(R.string.menu_button),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextPrimary,
-                    )
+                    Text(stringResource(R.string.menu_button), style = MaterialTheme.typography.labelMedium, color = TextPrimary)
                 }
             }
         }
@@ -690,12 +617,7 @@ private fun GameOverOverlay(
 }
 
 @Composable
-private fun StatTile(
-    label: String,
-    value: String,
-    valueColor: Color,
-    modifier: Modifier = Modifier,
-) {
+private fun StatTile(label: String, value: String, valueColor: Color, modifier: Modifier = Modifier) {
     Surface(
         color = AbyssBlack.copy(alpha = 0.55f),
         shape = RoundedCornerShape(12.dp),
@@ -706,11 +628,7 @@ private fun StatTile(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge,
-                color = valueColor,
-            )
+            Text(text = value, style = MaterialTheme.typography.titleLarge, color = valueColor)
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),

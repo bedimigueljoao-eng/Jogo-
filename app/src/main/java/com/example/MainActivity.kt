@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
                 if (hasCameraPermission) {
                     DroneHunterApp(
                         state = uiState,
-                        cameraGranted = true,
+                        arCallbacks = gameViewModel,
                         onStartGame = gameViewModel::startGame,
                         onReturnToMenu = gameViewModel::returnToMenu,
                         onFire = gameViewModel::fire,
@@ -129,7 +129,6 @@ class MainActivity : ComponentActivity() {
                         onExpandFrontier = gameViewModel::expandFrontier,
                         onSetMapExpanded = gameViewModel::setMapExpanded,
                         onToggleSound = gameViewModel::toggleSound,
-                        onViewportChanged = gameViewModel::setViewportSize,
                     )
                 } else {
                     PermissionScreen(
