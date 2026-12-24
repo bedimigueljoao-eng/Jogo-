@@ -72,13 +72,13 @@ object SpatialRing360 {
      */
     val canonicalSectors: List<SectorSlot> = listOf(
         SectorSlot("FRENTE", 0f, 3.0f),
-        SectorSlot("DIREITA", 90f, 5.0f),
-        SectorSlot("ATRÁS", 180f, 4.0f),
-        SectorSlot("ESQUERDA", -90f, 6.0f),
-        SectorSlot("FRENTE-DIR", 45f, 5.5f),
-        SectorSlot("ATRÁS-ESQ", -135f, 7.0f),
-        SectorSlot("ATRÁS-DIR", 135f, 4.5f),
-        SectorSlot("FRENTE-ESQ", -45f, 6.5f),
+        SectorSlot("DIREITA", 90f, 3.8f),
+        SectorSlot("ATRÁS", 180f, 3.4f),
+        SectorSlot("ESQUERDA", -90f, 4.2f),
+        SectorSlot("FRENTE-DIR", 45f, 4.0f),
+        SectorSlot("ATRÁS-ESQ", -135f, 4.8f),
+        SectorSlot("ATRÁS-DIR", 135f, 3.6f),
+        SectorSlot("FRENTE-ESQ", -45f, 4.5f),
     )
 
     /**

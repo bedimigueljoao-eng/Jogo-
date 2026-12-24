@@ -433,7 +433,7 @@ private fun ArCoreActiveScene(
             sz = playerZ + (dz / len) * EnemyAiAgent.SPAWN_DIST_SHORT_M
         }
 
-        val rig = factory.acquireRig(type) ?: return false
+        val rig = factory.acquireRig(type)
         val anchor: Anchor = runCatching {
             session.createAnchor(Pose.makeTranslation(sx, floorY, sz))
         }.onFailure {
@@ -521,15 +521,19 @@ private fun ArCoreActiveScene(
 
         spawnPoints.forEachIndexed { idx, pt ->
             val type = EnemyAiAgent.chooseEnemyType(waveNum, idx)
-            spawnCreatureInWorld(
-                session = session,
-                type = type,
-                worldX = pt.worldX,
-                floorY = pt.worldY,
-                worldZ = pt.worldZ,
-                playerX = camX,
-                playerZ = camZ,
-            )
+            runCatching {
+                spawnCreatureInWorld(
+                    session = session,
+                    type = type,
+                    worldX = pt.worldX,
+                    floorY = pt.worldY,
+                    worldZ = pt.worldZ,
+                    playerX = camX,
+                    playerZ = camZ,
+                )
+            }.onFailure { err ->
+                Log.e(TAG, "ARCore 360 spawn[$idx] failed for $type", err)
+            }
         }
     }
 
@@ -794,119 +798,124 @@ private fun ArCoreActiveScene(
                     val u = unitIter.next()
                     val agent = u.agent
 
-                    // Live world position anchored to ARCore AnchorNode
-                    val localXPre = agent.worldX - u.anchorWorldX
-                    val localZPre = agent.worldZ - u.anchorWorldZ
-                    val apPre = u.anchorNode.worldPosition
-                    val fovPre = SpatialRing360.evaluateVisibility(
-                        camX = camX,
-                        camY = camY,
-                        camZ = camZ,
-                        fwdX = fwdX,
-                        fwdY = fwdY,
-                        fwdZ = fwdZ,
-                        targetX = apPre.x + localXPre,
-                        targetY = apPre.y + u.rig.hitCenterHeightMeters,
-                        targetZ = apPre.z + localZPre,
-                        horizontalFovDeg = camHFovDeg,
-                        verticalFovDeg = camVFovDeg,
-                    )
-
-                    // Freeze AI simulation while ARCore loses tracking so world positions never drift;
-                    // unalerted enemies outside camera FOV remain patrolling their assigned sector!
-                    if (isTracking) {
-                        val tickRes = agent.tick(
-                            dt = dt,
-                            playerX = camX,
-                            playerZ = camZ,
-                            allowCombatAttacks = allowCombat,
-                            isInPlayerFov = fovPre.isInCameraFov,
+                    runCatching {
+                        // Live world position anchored to ARCore AnchorNode
+                        val localXPre = agent.worldX - u.anchorWorldX
+                        val localZPre = agent.worldZ - u.anchorWorldZ
+                        val apPre = u.anchorNode.worldPosition
+                        val fovPre = SpatialRing360.evaluateVisibility(
+                            camX = camX,
+                            camY = camY,
+                            camZ = camZ,
+                            fwdX = fwdX,
+                            fwdY = fwdY,
+                            fwdZ = fwdZ,
+                            targetX = apPre.x + localXPre,
+                            targetY = apPre.y + u.rig.hitCenterHeightMeters,
+                            targetZ = apPre.z + localZPre,
+                            horizontalFovDeg = camHFovDeg,
+                            verticalFovDeg = camVFovDeg,
                         )
-                        if (tickRes.didAttackPlayer && allowCombat) {
-                            currentCallbacks.onEnemyShotPlayer(tickRes.attackDamage)
+                        val isClearlySeen = fovPre.isInCameraFov && abs(fovPre.relAzimuthDeg) <= camHFovDeg * 0.36f
+
+                        // Freeze AI simulation while ARCore loses tracking so world positions never drift;
+                        // unalerted enemies outside central camera view remain patrolling their assigned sector!
+                        if (isTracking) {
+                            val tickRes = agent.tick(
+                                dt = dt,
+                                playerX = camX,
+                                playerZ = camZ,
+                                allowCombatAttacks = allowCombat,
+                                isInPlayerFov = isClearlySeen,
+                            )
+                            if (tickRes.didAttackPlayer && allowCombat) {
+                                currentCallbacks.onEnemyShotPlayer(tickRes.attackDamage)
+                            }
+                            if (tickRes.isReadyToDespawn) {
+                                factory.releaseRig(u.rig)
+                                childNodes.remove(u.anchorNode)
+                                runCatching { u.anchorNode.anchor.detach() }
+                                unitIter.remove()
+                                return@runCatching
+                            }
                         }
-                        if (tickRes.isReadyToDespawn) {
-                            factory.releaseRig(u.rig)
-                            childNodes.remove(u.anchorNode)
-                            runCatching { u.anchorNode.anchor.detach() }
-                            unitIter.remove()
-                            continue
-                        }
-                    }
 
-                    // Keep enemy anchored to its real ARCore floor anchor + local AI displacement
-                    val localX = agent.worldX - u.anchorWorldX
-                    val localZ = agent.worldZ - u.anchorWorldZ
-                    u.rig.rootNode.position = Position(localX, 0f, localZ)
-                    u.rig.rootNode.rotation = Rotation(0f, agent.facingYawDeg, 0f)
+                        // Keep enemy anchored to its real ARCore floor anchor + local AI displacement
+                        val localX = agent.worldX - u.anchorWorldX
+                        val localZ = agent.worldZ - u.anchorWorldZ
+                        u.rig.rootNode.position = Position(localX, 0f, localZ)
+                        u.rig.rootNode.rotation = Rotation(0f, agent.facingYawDeg, 0f)
 
-                    factory.applyRigAnimation(u.rig, agent, runtime.elapsedSec)
+                        factory.applyRigAnimation(u.rig, agent, runtime.elapsedSec)
 
-                    if (!agent.isAlive) continue
+                        if (!agent.isAlive) return@runCatching
 
-                    val ap = u.anchorNode.worldPosition
-                    val wx = ap.x + localX
-                    val wy = ap.y + u.rig.hitCenterHeightMeters
-                    val wz = ap.z + localZ
+                        val ap = u.anchorNode.worldPosition
+                        val wx = ap.x + localX
+                        val wy = ap.y + u.rig.hitCenterHeightMeters
+                        val wz = ap.z + localZ
 
-                    val dx = wx - camX
-                    val dy = wy - camY
-                    val dz = wz - camZ
-                    val fov = SpatialRing360.evaluateVisibility(
-                        camX = camX,
-                        camY = camY,
-                        camZ = camZ,
-                        fwdX = fwdX,
-                        fwdY = fwdY,
-                        fwdZ = fwdZ,
-                        targetX = wx,
-                        targetY = wy,
-                        targetZ = wz,
-                        horizontalFovDeg = camHFovDeg,
-                        verticalFovDeg = camVFovDeg,
-                    )
-                    val distMeters = fov.distanceMeters
-
-                    if (agent.state == EnemyAiState.ATTACK || (agent.state == EnemyAiState.CHASE && distMeters < 3.6f)) {
-                        hasDangerAlert = true
-                    }
-
-                    // Center-camera 3D raycast sphere hit detection (only when target is in front)
-                    val projDot = dx * fwdX + dy * fwdY + dz * fwdZ
-                    val colliderRadius = u.rig.hitRadiusMeters + 0.14f
-                    if (projDot > 0.25f) {
-                        val perpDistSq = (dx * dx + dy * dy + dz * dz) - (projDot * projDot)
-                        if (perpDistSq <= colliderRadius * colliderRadius && distMeters < bestLockDist) {
-                            bestLockDist = distMeters
-                            bestLockUnit = u
-                        }
-                    }
-
-                    blips.add(
-                        RadarBlip(
-                            id = agent.id,
-                            latitude = currentLat,
-                            longitude = currentLon,
-                            bearingDeg = OrientationTracker.normalizeAzimuth360(currentAzimuth + fov.relAzimuthDeg),
-                            relativeAzimuthDeg = fov.relAzimuthDeg,
-                            distanceMeters = distMeters,
-                            type = agent.type,
-                            isCharging = agent.isThreatening,
-                            isAnchor = false,
-                            label = agent.type.displayNamePt,
+                        val dx = wx - camX
+                        val dy = wy - camY
+                        val dz = wz - camZ
+                        val fov = SpatialRing360.evaluateVisibility(
+                            camX = camX,
+                            camY = camY,
+                            camZ = camZ,
+                            fwdX = fwdX,
+                            fwdY = fwdY,
+                            fwdZ = fwdZ,
+                            targetX = wx,
+                            targetY = wy,
+                            targetZ = wz,
+                            horizontalFovDeg = camHFovDeg,
+                            verticalFovDeg = camVFovDeg,
                         )
-                    )
+                        val distMeters = fov.distanceMeters
 
-                    if (!fov.isInCameraFov) {
-                        offScreen.add(
-                            OffScreenIndicator(
-                                deltaAzimuthDeg = fov.relAzimuthDeg,
-                                deltaPitchDeg = fov.relPitchDeg,
+                        if (agent.state == EnemyAiState.ATTACK || (agent.state == EnemyAiState.CHASE && distMeters < 3.0f)) {
+                            hasDangerAlert = true
+                        }
+
+                        // Center-camera 3D raycast sphere hit detection (only when target is in front)
+                        val projDot = dx * fwdX + dy * fwdY + dz * fwdZ
+                        val colliderRadius = u.rig.hitRadiusMeters + 0.14f
+                        if (projDot > 0.25f) {
+                            val perpDistSq = (dx * dx + dy * dy + dz * dz) - (projDot * projDot)
+                            if (perpDistSq <= colliderRadius * colliderRadius && distMeters < bestLockDist) {
+                                bestLockDist = distMeters
+                                bestLockUnit = u
+                            }
+                        }
+
+                        blips.add(
+                            RadarBlip(
+                                id = agent.id,
+                                latitude = currentLat,
+                                longitude = currentLon,
+                                bearingDeg = OrientationTracker.normalizeAzimuth360(currentAzimuth + fov.relAzimuthDeg),
+                                relativeAzimuthDeg = fov.relAzimuthDeg,
                                 distanceMeters = distMeters,
                                 type = agent.type,
                                 isCharging = agent.isThreatening,
+                                isAnchor = false,
+                                label = agent.type.displayNamePt,
                             )
                         )
+
+                        if (!fov.isInCameraFov) {
+                            offScreen.add(
+                                OffScreenIndicator(
+                                    deltaAzimuthDeg = fov.relAzimuthDeg,
+                                    deltaPitchDeg = fov.relPitchDeg,
+                                    distanceMeters = distMeters,
+                                    type = agent.type,
+                                    isCharging = agent.isThreatening,
+                                )
+                            )
+                        }
+                    }.onFailure { err ->
+                        Log.w(TAG, "ARCore unit update error id=${agent.id} type=${agent.type}", err)
                     }
                 }
 

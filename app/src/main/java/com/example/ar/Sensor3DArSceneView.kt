@@ -306,7 +306,7 @@ private fun TransparentFilament3DWorld(
             sz = (sz / len) * EnemyAiAgent.SPAWN_DIST_SHORT_M
         }
 
-        val rig = factory.acquireRig(type) ?: return false
+        val rig = factory.acquireRig(type)
         val yawToPlayer = Math.toDegrees(atan2((-sx).toDouble(), (-sz).toDouble())).toFloat()
 
         val agent = EnemyAiAgent(
@@ -353,11 +353,15 @@ private fun TransparentFilament3DWorld(
 
         spawnPoints.forEachIndexed { idx, pt ->
             val type = EnemyAiAgent.chooseEnemyType(waveNum, idx)
-            val spawned = spawnCreatureAtWorld(
-                type = type,
-                wx = pt.worldX,
-                wz = pt.worldZ,
-            )
+            val spawned = runCatching {
+                spawnCreatureAtWorld(
+                    type = type,
+                    wx = pt.worldX,
+                    wz = pt.worldZ,
+                )
+            }.onFailure { err ->
+                Log.e(SENSOR_AR_TAG, "360 spawn[$idx] failed for $type", err)
+            }.getOrDefault(false)
             Log.i(
                 SENSOR_AR_TAG,
                 "360 spawn[$idx] sector=${pt.sectorName} angle=${"%.1f".format(pt.angleFromFrontDeg)}° dist=${"%.1f".format(pt.distanceMeters)}m pos=(${"%.2f".format(pt.worldX)},$SENSOR_FLOOR_Y_M,${"%.2f".format(pt.worldZ)}) type=$type ok=$spawned",
@@ -571,100 +575,105 @@ private fun TransparentFilament3DWorld(
                     val u = unitIter.next()
                     val agent = u.agent
 
-                    val fovPre = SpatialRing360.evaluateVisibility(
-                        camX = 0f,
-                        camY = 0f,
-                        camZ = 0f,
-                        fwdX = fwdX,
-                        fwdY = fwdY,
-                        fwdZ = fwdZ,
-                        targetX = agent.worldX,
-                        targetY = agent.floorY + u.rig.hitCenterHeightMeters,
-                        targetZ = agent.worldZ,
-                        horizontalFovDeg = hFov,
-                        verticalFovDeg = vFov,
-                    )
-
-                    val tickRes = agent.tick(
-                        dt = dt,
-                        playerX = 0f,
-                        playerZ = 0f,
-                        allowCombatAttacks = allowCombat,
-                        isInPlayerFov = fovPre.isInCameraFov,
-                    )
-                    if (tickRes.didAttackPlayer && allowCombat) {
-                        currentCallbacks.onEnemyShotPlayer(tickRes.attackDamage)
-                    }
-                    if (tickRes.isReadyToDespawn) {
-                        factory.releaseRig(u.rig)
-                        childNodes.remove(u.rootContainer)
-                        unitIter.remove()
-                        continue
-                    }
-
-                    u.rootContainer.position = Position(agent.worldX, agent.floorY, agent.worldZ)
-                    u.rootContainer.rotation = Rotation(0f, agent.facingYawDeg, 0f)
-                    factory.applyRigAnimation(u.rig, agent, runtime.elapsedSec)
-
-                    if (!agent.isAlive) continue
-
-                    val dx = agent.worldX
-                    val dy = agent.floorY + u.rig.hitCenterHeightMeters
-                    val dz = agent.worldZ
-                    val fov = SpatialRing360.evaluateVisibility(
-                        camX = 0f,
-                        camY = 0f,
-                        camZ = 0f,
-                        fwdX = fwdX,
-                        fwdY = fwdY,
-                        fwdZ = fwdZ,
-                        targetX = dx,
-                        targetY = dy,
-                        targetZ = dz,
-                        horizontalFovDeg = hFov,
-                        verticalFovDeg = vFov,
-                    )
-                    val distMeters = fov.distanceMeters
-
-                    if (agent.state == EnemyAiState.ATTACK || (agent.state == EnemyAiState.CHASE && distMeters < 3.6f)) {
-                        hasDangerAlert = true
-                    }
-
-                    val projDot = dx * fwdX + dy * fwdY + dz * fwdZ
-                    val colliderRadius = u.rig.hitRadiusMeters + 0.18f
-                    if (projDot > 0.25f) {
-                        val perpDistSq = (dx * dx + dy * dy + dz * dz) - (projDot * projDot)
-                        if (perpDistSq <= colliderRadius * colliderRadius && distMeters < bestLockDist) {
-                            bestLockDist = distMeters
-                            bestLockUnit = u
-                        }
-                    }
-
-                    blips.add(
-                        RadarBlip(
-                            id = agent.id,
-                            latitude = currentLat,
-                            longitude = currentLon,
-                            bearingDeg = OrientationTracker.normalizeAzimuth360(azDeg + fov.relAzimuthDeg),
-                            relativeAzimuthDeg = fov.relAzimuthDeg,
-                            distanceMeters = distMeters,
-                            type = agent.type,
-                            isCharging = agent.isThreatening,
-                            isAnchor = false,
-                            label = agent.type.displayNamePt,
+                    runCatching {
+                        val fovPre = SpatialRing360.evaluateVisibility(
+                            camX = 0f,
+                            camY = 0f,
+                            camZ = 0f,
+                            fwdX = fwdX,
+                            fwdY = fwdY,
+                            fwdZ = fwdZ,
+                            targetX = agent.worldX,
+                            targetY = agent.floorY + u.rig.hitCenterHeightMeters,
+                            targetZ = agent.worldZ,
+                            horizontalFovDeg = hFov,
+                            verticalFovDeg = vFov,
                         )
-                    )
+                        val isClearlySeen = fovPre.isInCameraFov && abs(fovPre.relAzimuthDeg) <= hFov * 0.36f
 
-                    if (!fov.isInCameraFov) {
-                        offScreen.add(
-                            OffScreenIndicator(
-                                deltaAzimuthDeg = fov.relAzimuthDeg,
-                                deltaPitchDeg = fov.relPitchDeg,
+                        val tickRes = agent.tick(
+                            dt = dt,
+                            playerX = 0f,
+                            playerZ = 0f,
+                            allowCombatAttacks = allowCombat,
+                            isInPlayerFov = isClearlySeen,
+                        )
+                        if (tickRes.didAttackPlayer && allowCombat) {
+                            currentCallbacks.onEnemyShotPlayer(tickRes.attackDamage)
+                        }
+                        if (tickRes.isReadyToDespawn) {
+                            factory.releaseRig(u.rig)
+                            childNodes.remove(u.rootContainer)
+                            unitIter.remove()
+                            return@runCatching
+                        }
+
+                        u.rootContainer.position = Position(agent.worldX, agent.floorY, agent.worldZ)
+                        u.rootContainer.rotation = Rotation(0f, agent.facingYawDeg, 0f)
+                        factory.applyRigAnimation(u.rig, agent, runtime.elapsedSec)
+
+                        if (!agent.isAlive) return@runCatching
+
+                        val dx = agent.worldX
+                        val dy = agent.floorY + u.rig.hitCenterHeightMeters
+                        val dz = agent.worldZ
+                        val fov = SpatialRing360.evaluateVisibility(
+                            camX = 0f,
+                            camY = 0f,
+                            camZ = 0f,
+                            fwdX = fwdX,
+                            fwdY = fwdY,
+                            fwdZ = fwdZ,
+                            targetX = dx,
+                            targetY = dy,
+                            targetZ = dz,
+                            horizontalFovDeg = hFov,
+                            verticalFovDeg = vFov,
+                        )
+                        val distMeters = fov.distanceMeters
+
+                        if (agent.state == EnemyAiState.ATTACK || (agent.state == EnemyAiState.CHASE && distMeters < 3.0f)) {
+                            hasDangerAlert = true
+                        }
+
+                        val projDot = dx * fwdX + dy * fwdY + dz * fwdZ
+                        val colliderRadius = u.rig.hitRadiusMeters + 0.18f
+                        if (projDot > 0.25f) {
+                            val perpDistSq = (dx * dx + dy * dy + dz * dz) - (projDot * projDot)
+                            if (perpDistSq <= colliderRadius * colliderRadius && distMeters < bestLockDist) {
+                                bestLockDist = distMeters
+                                bestLockUnit = u
+                            }
+                        }
+
+                        blips.add(
+                            RadarBlip(
+                                id = agent.id,
+                                latitude = currentLat,
+                                longitude = currentLon,
+                                bearingDeg = OrientationTracker.normalizeAzimuth360(azDeg + fov.relAzimuthDeg),
+                                relativeAzimuthDeg = fov.relAzimuthDeg,
                                 distanceMeters = distMeters,
                                 type = agent.type,
                                 isCharging = agent.isThreatening,
+                                isAnchor = false,
+                                label = agent.type.displayNamePt,
                             )
                         )
+
+                        if (!fov.isInCameraFov) {
+                            offScreen.add(
+                                OffScreenIndicator(
+                                    deltaAzimuthDeg = fov.relAzimuthDeg,
+                                    deltaPitchDeg = fov.relPitchDeg,
+                                    distanceMeters = distMeters,
+                                    type = agent.type,
+                                    isCharging = agent.isThreatening,
+                                )
+                            )
+                        }
+                    }.onFailure { err ->
+                        Log.w(SENSOR_AR_TAG, "Unit update error id=${agent.id} type=${agent.type}", err)
                     }
                 }
 
@@ -777,25 +786,28 @@ private fun TransparentFilament3DWorld(
                     clear = true
                     clearColor = floatArrayOf(0f, 0f, 0f, 0f)
                 }
-                val vFovDeg = 76.0
-                cameraNode.setProjection(
-                    fovInDegrees = vFovDeg,
-                    near = 0.05f,
-                    far = 60f,
-                    direction = Camera.Fov.VERTICAL,
-                )
-                fun updateViewportFov(w: Int, h: Int) {
+                val hFovTargetDeg = 52.0
+                fun updateViewportProjection(w: Int, h: Int) {
                     if (w > 1 && h > 1) {
-                        val aspect = w.toFloat() / h.toFloat()
-                        val vHalfRad = Math.toRadians(vFovDeg * 0.5)
-                        val hFov = Math.toDegrees(2.0 * kotlin.math.atan(kotlin.math.tan(vHalfRad) * aspect)).toFloat()
-                        runtime.viewportHorizontalFovDeg = hFov.coerceIn(32f, 75f)
-                        runtime.viewportVerticalFovDeg = vFovDeg.toFloat()
+                        val aspect = w.toDouble() / h.toDouble()
+                        runCatching {
+                            cameraNode.setProjection(
+                                fovInDegrees = hFovTargetDeg,
+                                near = 0.05f,
+                                far = 60f,
+                                direction = Camera.Fov.HORIZONTAL,
+                                aspect = aspect,
+                            )
+                        }
+                        val hHalfRad = Math.toRadians(hFovTargetDeg * 0.5)
+                        val vFov = Math.toDegrees(2.0 * kotlin.math.atan(kotlin.math.tan(hHalfRad) / aspect)).toFloat()
+                        runtime.viewportHorizontalFovDeg = hFovTargetDeg.toFloat()
+                        runtime.viewportVerticalFovDeg = vFov.coerceIn(55f, 105f)
                     }
                 }
-                updateViewportFov(width, height)
+                updateViewportProjection(width, height)
                 addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
-                    updateViewportFov(right - left, bottom - top)
+                    updateViewportProjection(right - left, bottom - top)
                 }
             }
         },

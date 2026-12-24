@@ -59,6 +59,13 @@ class CreatureMaterials(
     val sparkWhite: MaterialInstance,
     val portalCyan: MaterialInstance,
     val hullDark: MaterialInstance,
+    val zombieSkin: MaterialInstance,
+    val zombieCoat: MaterialInstance,
+    val zombieEyeGlow: MaterialInstance,
+    val lionFur: MaterialInstance,
+    val lionMane: MaterialInstance,
+    val lionEyeGlow: MaterialInstance,
+    val ringLion: MaterialInstance,
 )
 
 /**
@@ -106,6 +113,33 @@ class Creature3DFactory(
             roughness = 0.32f,
             reflectance = 0.55f,
         ),
+        zombieSkin = materialLoader.createColorInstance(
+            color = Color(0xFF5D7A58),
+            metallic = 0.05f,
+            roughness = 0.82f,
+            reflectance = 0.15f,
+        ),
+        zombieCoat = materialLoader.createColorInstance(
+            color = Color(0xFF2E2A32),
+            metallic = 0.08f,
+            roughness = 0.88f,
+            reflectance = 0.10f,
+        ),
+        zombieEyeGlow = createEmissive(Color(0xFF39FF14)),
+        lionFur = materialLoader.createColorInstance(
+            color = Color(0xFFD19B43),
+            metallic = 0.05f,
+            roughness = 0.78f,
+            reflectance = 0.18f,
+        ),
+        lionMane = materialLoader.createColorInstance(
+            color = Color(0xFF6B3E16),
+            metallic = 0.05f,
+            roughness = 0.90f,
+            reflectance = 0.12f,
+        ),
+        lionEyeGlow = createEmissive(Color(0xFFFFC400)),
+        ringLion = createEmissive(Color(0xCCFFB300)),
     )
 
     private val zombieInstances: List<FilamentInstance> = runCatching {
@@ -148,68 +182,90 @@ class Creature3DFactory(
         }
     }
 
-    fun acquireRig(type: DroneType): Creature3DRig? {
+    fun acquireRig(type: DroneType): Creature3DRig {
         val isLion = type == DroneType.LION
         val pool = if (isLion) lionInstances else zombieInstances
         val flags = if (isLion) lionInUse else zombieInUse
 
-        val freeIdx = flags.indices.firstOrNull { !flags[it] } ?: return null
-        flags[freeIdx] = true
-        val filamentInstance = pool[freeIdx]
+        val freeIdx = flags.indices.firstOrNull { !flags[it] } ?: -1
+        if (freeIdx >= 0) flags[freeIdx] = true
+        val filamentInstance = if (freeIdx >= 0) pool[freeIdx] else null
 
         val desiredHeight = when (type) {
-            DroneType.LION -> 1.15f
+            DroneType.LION -> 1.28f
             DroneType.ZOMBIE_BRUTE -> 2.15f
             DroneType.ZOMBIE_RUNNER -> 1.68f
             else -> 1.82f
         }
-        val hitCenterY = if (isLion) 0.58f else desiredHeight * 0.56f
+        val hitCenterY = if (isLion) 0.64f else desiredHeight * 0.56f
         val hitRadius = when (type) {
-            DroneType.LION -> 0.78f
-            DroneType.ZOMBIE_BRUTE -> 0.74f
-            else -> 0.62f
+            DroneType.LION -> 0.82f
+            DroneType.ZOMBIE_BRUTE -> 0.78f
+            else -> 0.68f
         }
 
         val root = Node(engine = engine)
         val modelPivot = Node(engine = engine)
 
-        val modelNode = runCatching {
-            ModelNode(
-                modelInstance = filamentInstance,
-                autoAnimate = false,
-                scaleToUnits = null,
-                centerOrigin = null,
-            ).apply {
-                // Ground precisely using the real GLB bounding box:
-                // SceneView's centerOrigin(Float3(0,-1,0)) ADDS origin*size, which buries models underground!
-                val box = boundingBox
-                val cx = box.center[0]
-                val cy = box.center[1]
-                val cz = box.center[2]
-                val hx = box.halfExtent[0]
-                val hy = box.halfExtent[1]
-                val rawHeight = (hy * 2f).coerceAtLeast(0.01f)
-                val minY = cy - hy
-                val uniformScale = desiredHeight / rawHeight
-                scale = Scale(uniformScale)
-                position = Position(
-                    x = -cx * uniformScale,
-                    y = -minY * uniformScale,
-                    z = -cz * uniformScale,
-                )
-                isShadowCaster = true
-                isShadowReceiver = true
-                Log.i(
-                    CREATURE_FACTORY_TAG,
-                    "Acquired $type GLB: rawH=$rawHeight minY=$minY scale=$uniformScale halfX=$hx",
-                )
-            }
-        }.onFailure { err ->
-            Log.e(CREATURE_FACTORY_TAG, "ModelNode setup failed for $type", err)
-            flags[freeIdx] = false
-        }.getOrNull() ?: return null
+        val modelNode = if (filamentInstance != null) {
+            runCatching {
+                ModelNode(
+                    modelInstance = filamentInstance,
+                    autoAnimate = false,
+                    scaleToUnits = null,
+                    centerOrigin = null,
+                ).apply {
+                    // Disable frustum culling so animated/skinned creatures never vanish while turning 360°
+                    setCulling(false)
+                    // Ground precisely using the real GLB bounding box:
+                    // SceneView's centerOrigin(Float3(0,-1,0)) ADDS origin*size, which buries models underground!
+                    val box = boundingBox
+                    val cx = box.center[0]
+                    val cy = box.center[1]
+                    val cz = box.center[2]
+                    val hx = box.halfExtent[0]
+                    val hy = box.halfExtent[1]
+                    val validBounds = cx.isFinite() && cy.isFinite() && cz.isFinite() &&
+                        hy.isFinite() && hy > 0.005f
+                    if (validBounds) {
+                        val rawHeight = hy * 2f
+                        val minY = cy - hy
+                        val uniformScale = (desiredHeight / rawHeight).coerceIn(0.0005f, 100f)
+                        scale = Scale(uniformScale)
+                        position = Position(
+                            x = -cx * uniformScale,
+                            y = -minY * uniformScale,
+                            z = -cz * uniformScale,
+                        )
+                        Log.i(
+                            CREATURE_FACTORY_TAG,
+                            "Acquired $type GLB idx=$freeIdx: rawH=$rawHeight minY=$minY scale=$uniformScale halfX=$hx",
+                        )
+                    } else {
+                        val fallbackScale = if (isLion) 0.80f else 0.60f
+                        scale = Scale(fallbackScale)
+                        position = Position(0f, if (isLion) 0.62f else 0f, 0f)
+                        Log.w(
+                            CREATURE_FACTORY_TAG,
+                            "Invalid GLB bounds for $type idx=$freeIdx (hy=$hy); applied fallback scale=$fallbackScale",
+                        )
+                    }
+                    isShadowCaster = true
+                    isShadowReceiver = true
+                }
+            }.onFailure { err ->
+                Log.e(CREATURE_FACTORY_TAG, "ModelNode setup failed for $type idx=$freeIdx", err)
+                if (freeIdx >= 0) flags[freeIdx] = false
+            }.getOrNull()
+        } else {
+            null
+        }
 
-        val animator = runCatching { modelNode.animator }.getOrNull()
+        val animator = if (modelNode != null) {
+            runCatching { modelNode.animator }.getOrNull()
+        } else {
+            null
+        }
         if (animator != null && animator.animationCount > 0) {
             runCatching {
                 animator.applyAnimation(0, 0f)
@@ -217,40 +273,46 @@ class Creature3DFactory(
             }
         }
 
-        modelPivot.addChildNode(modelNode)
+        if (modelNode != null) {
+            modelPivot.addChildNode(modelNode)
+        } else {
+            // Vivid 3D multi-part fallback ensures every single 360° enemy is ALWAYS visible
+            Log.w(CREATURE_FACTORY_TAG, "Using 3D procedural fallback rig for $type")
+            modelPivot.addChildNode(buildProceduralCreatureNode(type, desiredHeight))
+        }
         root.addChildNode(modelPivot)
 
         // Ground contact shadow disc (soft grounding directly under feet/paws)
-        val shadowRadius = if (isLion) 0.78f else if (type == DroneType.ZOMBIE_BRUTE) 0.66f else 0.50f
+        val shadowRadius = if (isLion) 0.84f else if (type == DroneType.ZOMBIE_BRUTE) 0.72f else 0.56f
         root.addChildNode(
             CylinderNode(
                 engine = engine,
                 radius = shadowRadius,
-                height = 0.012f,
+                height = 0.014f,
                 materialInstance = materials.shadowDisc,
             ).apply {
                 position = Position(0f, 0.008f, 0f)
             }
         )
 
-        // Diegetic tactical threat ring on the floor (changes color with AI state!)
+        // High-contrast diegetic tactical threat ring on the floor (clearly readable at 3m–5m!)
         val statusRing = CylinderNode(
             engine = engine,
-            radius = shadowRadius + 0.16f,
-            height = 0.016f,
-            materialInstance = materials.ringNeutral,
+            radius = shadowRadius + 0.22f,
+            height = 0.022f,
+            materialInstance = if (isLion) materials.ringLion else materials.ringNeutral,
         ).apply {
-            position = Position(0f, 0.004f, 0f)
+            position = Position(0f, 0.005f, 0f)
         }
         root.addChildNode(statusRing)
 
         // Floating 3D world-space health bar right above the creature's head
-        val hpBarY = desiredHeight + if (isLion) 0.28f else 0.24f
-        val barWidth = if (isLion || type == DroneType.ZOMBIE_BRUTE) 0.86f else 0.68f
+        val hpBarY = desiredHeight + if (isLion) 0.34f else 0.28f
+        val barWidth = if (isLion || type == DroneType.ZOMBIE_BRUTE) 0.96f else 0.78f
         root.addChildNode(
             CubeNode(
                 engine = engine,
-                size = Size(barWidth + 0.04f, 0.09f, 0.028f),
+                size = Size(barWidth + 0.05f, 0.11f, 0.032f),
                 materialInstance = materials.hpBgDark,
             ).apply {
                 position = Position(0f, hpBarY, 0f)
@@ -258,7 +320,7 @@ class Creature3DFactory(
         )
         val hpFillCube = CubeNode(
             engine = engine,
-            size = Size(barWidth, 0.064f, 0.036f),
+            size = Size(barWidth, 0.078f, 0.042f),
             materialInstance = materials.hpGreen,
         )
         val hpFillNode = Node(engine = engine).apply {
@@ -279,8 +341,85 @@ class Creature3DFactory(
             hitCenterHeightMeters = hitCenterY,
             hitRadiusMeters = hitRadius,
             isLion = isLion,
-            modelPoolIndex = freeIdx,
+            modelPoolIndex = if (modelNode != null) freeIdx else -1,
         )
+    }
+
+    private fun buildProceduralCreatureNode(type: DroneType, height: Float): Node {
+        val node = Node(engine = engine)
+        if (type == DroneType.LION) {
+            // Quadruped African lion with dark mane and glowing amber eyes
+            node.addChildNode(
+                CubeNode(engine = engine, size = Size(0.54f, 0.50f, 1.15f), materialInstance = materials.lionFur).apply {
+                    position = Position(0f, 0.68f, 0f)
+                }
+            )
+            node.addChildNode(
+                SphereNode(engine = engine, radius = 0.36f, materialInstance = materials.lionMane).apply {
+                    position = Position(0f, 0.88f, 0.56f)
+                }
+            )
+            node.addChildNode(
+                CubeNode(engine = engine, size = Size(0.32f, 0.30f, 0.34f), materialInstance = materials.lionFur).apply {
+                    position = Position(0f, 0.88f, 0.78f)
+                }
+            )
+            for (sx in listOf(-0.10f, 0.10f)) {
+                node.addChildNode(
+                    SphereNode(engine = engine, radius = 0.045f, materialInstance = materials.lionEyeGlow).apply {
+                        position = Position(sx, 0.94f, 0.94f)
+                    }
+                )
+            }
+            for (lx in listOf(-0.18f, 0.18f)) {
+                for (lz in listOf(-0.38f, 0.38f)) {
+                    node.addChildNode(
+                        CylinderNode(engine = engine, radius = 0.09f, height = 0.52f, materialInstance = materials.lionFur).apply {
+                            position = Position(lx, 0.26f, lz)
+                        }
+                    )
+                }
+            }
+        } else {
+            val scaleW = if (type == DroneType.ZOMBIE_BRUTE) 1.28f else 1.0f
+            val h = height
+            // Legs
+            for (lx in listOf(-0.14f * scaleW, 0.14f * scaleW)) {
+                node.addChildNode(
+                    CubeNode(engine = engine, size = Size(0.18f * scaleW, h * 0.44f, 0.20f), materialInstance = materials.zombieCoat).apply {
+                        position = Position(lx, h * 0.22f, 0f)
+                    }
+                )
+            }
+            // Torso
+            node.addChildNode(
+                CubeNode(engine = engine, size = Size(0.48f * scaleW, h * 0.36f, 0.28f), materialInstance = materials.zombieCoat).apply {
+                    position = Position(0f, h * 0.62f, 0f)
+                }
+            )
+            // Outstretched arms
+            for (ax in listOf(-0.32f * scaleW, 0.32f * scaleW)) {
+                node.addChildNode(
+                    CubeNode(engine = engine, size = Size(0.14f * scaleW, 0.14f, 0.56f), materialInstance = materials.zombieSkin).apply {
+                        position = Position(ax, h * 0.71f, 0.24f)
+                    }
+                )
+            }
+            // Head + glowing eyes
+            node.addChildNode(
+                SphereNode(engine = engine, radius = 0.19f * scaleW, materialInstance = materials.zombieSkin).apply {
+                    position = Position(0f, h * 0.90f, 0f)
+                }
+            )
+            for (ex in listOf(-0.07f * scaleW, 0.07f * scaleW)) {
+                node.addChildNode(
+                    SphereNode(engine = engine, radius = 0.036f, materialInstance = materials.zombieEyeGlow).apply {
+                        position = Position(ex, h * 0.92f, 0.17f * scaleW)
+                    }
+                )
+            }
+        }
+        return node
     }
 
     fun releaseRig(rig: Creature3DRig) {
@@ -369,11 +508,12 @@ class Creature3DFactory(
             else -> materials.hpRed
         }
 
-        // 4. Ground threat ring telegraph color
+        // 4. Ground threat ring telegraph color (distinct gold ring for Lions vs cyan for Zombies)
         rig.statusRingNode.materialInstance = when {
             agent.hitFlashTimer > 0f -> materials.sparkWhite
             agent.state == EnemyAiState.ATTACK -> materials.ringAttack
             agent.state == EnemyAiState.CHASE || agent.state == EnemyAiState.DETECT -> materials.ringAlert
+            rig.isLion -> materials.ringLion
             else -> materials.ringNeutral
         }
     }

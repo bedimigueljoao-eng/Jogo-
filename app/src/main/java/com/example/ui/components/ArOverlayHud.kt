@@ -82,21 +82,37 @@ fun ArEdgeIndicatorsOverlay(
 
             rotate(degrees = angleDeg, pivot = Offset(ax, ay)) {
                 val chevron = Path().apply {
-                    moveTo(ax + 14.dp.toPx(), ay)
-                    lineTo(ax - 7.dp.toPx(), ay - 9.dp.toPx())
+                    moveTo(ax + 16.dp.toPx(), ay)
+                    lineTo(ax - 8.dp.toPx(), ay - 11.dp.toPx())
                     lineTo(ax - 2.dp.toPx(), ay)
-                    lineTo(ax - 7.dp.toPx(), ay + 9.dp.toPx())
+                    lineTo(ax - 8.dp.toPx(), ay + 11.dp.toPx())
                     close()
                 }
-                drawPath(chevron, color = color.copy(alpha = 0.92f))
+                drawPath(chevron, color = color.copy(alpha = 0.96f))
             }
 
-            labelPaint.color = android.graphics.Color.argb(240, 235, 250, 255)
+            val shortType = when (item.type) {
+                DroneType.LION -> "LEÃO"
+                DroneType.ZOMBIE_RUNNER -> "CORR"
+                DroneType.ZOMBIE_BRUTE -> "BRUTO"
+                else -> "ZUMBI"
+            }
+            val labelText = "$shortType %.1fm".format(item.distanceMeters)
+            labelPaint.color = android.graphics.Color.argb(250, 245, 252, 255)
             labelPaint.textSize = 10.dp.toPx()
+            val textW = labelPaint.measureText(labelText)
+            val padX = 5.dp.toPx()
+            val pillTop = ay + 10.dp.toPx()
+            drawRoundRect(
+                color = Color(0xCC060D14),
+                topLeft = Offset(ax - textW * 0.5f - padX, pillTop),
+                size = androidx.compose.ui.geometry.Size(textW + padX * 2f, 15.dp.toPx()),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+            )
             drawContext.canvas.nativeCanvas.drawText(
-                "%.1fm".format(item.distanceMeters),
+                labelText,
                 ax,
-                ay + 18.dp.toPx(),
+                pillTop + 11.dp.toPx(),
                 labelPaint,
             )
         }

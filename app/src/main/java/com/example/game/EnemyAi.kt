@@ -67,10 +67,10 @@ class EnemyAiAgent(
     private var patrolDurationSec: Float = 3.2f + Random.nextFloat() * 2.5f
 
     val detectRangeMeters: Float = when (type) {
-        DroneType.LION -> 14.0f
-        DroneType.ZOMBIE_RUNNER -> 12.5f
-        DroneType.ZOMBIE_BRUTE -> 10.5f
-        else -> 11.5f
+        DroneType.LION -> 8.0f
+        DroneType.ZOMBIE_RUNNER -> 7.5f
+        DroneType.ZOMBIE_BRUTE -> 6.5f
+        else -> 7.0f
     }
 
     val attackRangeMeters: Float = when (type) {
@@ -80,10 +80,10 @@ class EnemyAiAgent(
     }
 
     val moveSpeedMetersPerSec: Float = when (type) {
-        DroneType.LION -> 2.35f
-        DroneType.ZOMBIE_RUNNER -> 1.75f
-        DroneType.ZOMBIE_BRUTE -> 0.85f
-        else -> 1.15f
+        DroneType.LION -> 1.35f
+        DroneType.ZOMBIE_RUNNER -> 1.15f
+        DroneType.ZOMBIE_BRUTE -> 0.55f
+        else -> 0.80f
     }
 
     val isAlive: Boolean
