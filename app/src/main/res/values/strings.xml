@@ -94,6 +94,7 @@
     <string name="hud_expand_desc">Expandir fronteira de combate</string>
     <string name="hud_clear_room_hint">ARCORE 6DoF ATIVO</string>
     <string name="ar_tracking_ready">AR 6DoF ATIVO</string>
+    <string name="ar_sensor_3d_ready">AR 3D · CÂMARA + SENSORES</string>
     <string name="ar_tracking_initializing">A CALIBRAR AR...</string>
     <string name="ar_tracking_hint">MOVE O TELEMÓVEL DEVAGAR</string>
     <string name="ar_unavailable_title">ARCORE INDISPONÍVEL</string>

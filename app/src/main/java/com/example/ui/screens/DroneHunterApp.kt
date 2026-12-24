@@ -266,6 +266,7 @@ fun DroneHunterApp(
             StartMenuOverlay(
                 highScore = state.highScore,
                 isArTracking = state.isArTracking,
+                isSensor3DMode = state.isSensor3DMode,
                 hasGlbModel = state.hasGlbModel,
                 hasGpsFix = state.hasGpsFix,
                 onPlay = onStartGame,
@@ -325,6 +326,7 @@ private fun TacticalVisorFrame(isDimmed: Boolean) {
 private fun StartMenuOverlay(
     highScore: Int,
     isArTracking: Boolean,
+    isSensor3DMode: Boolean,
     hasGlbModel: Boolean,
     hasGpsFix: Boolean,
     onPlay: () -> Unit,
@@ -357,10 +359,14 @@ private fun StartMenuOverlay(
                     )
                     Text(
                         text = stringResource(
-                            if (isArTracking) R.string.ar_tracking_ready else R.string.ar_tracking_initializing
+                            when {
+                                isSensor3DMode -> R.string.ar_sensor_3d_ready
+                                isArTracking -> R.string.ar_tracking_ready
+                                else -> R.string.ar_tracking_initializing
+                            }
                         ),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isArTracking) NeonGreen else NeonCyan,
+                        color = if (isArTracking || isSensor3DMode) NeonGreen else NeonCyan,
                     )
                 }
             }

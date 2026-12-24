@@ -169,13 +169,12 @@ private class ArRuntimeState {
 private enum class ArAvailabilityState {
     CHECKING,
     READY,
-    NEEDS_INSTALL,
-    UNSUPPORTED,
-    SESSION_ERROR,
+    SENSOR_FALLBACK,
 }
 
 data class ArFrameTelemetry(
     val isTracking: Boolean = false,
+    val isSensor3DMode: Boolean = false,
     val hasGlbModel: Boolean = false,
     val lockedUnitId: Long? = null,
     val lockedUnitType: DroneType? = null,
@@ -220,99 +219,82 @@ fun DroneArSceneView(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var retryKey by remember { mutableIntStateOf(0) }
     var arState by remember { mutableStateOf(ArAvailabilityState.CHECKING) }
-    var arErrorText by remember { mutableStateOf<String?>(null) }
-
-    val cameraBusyMsg = stringResource(R.string.ar_camera_busy_message)
-    val unavailableMsg = stringResource(R.string.ar_unavailable_message)
 
     LaunchedEffect(arState) {
-        val blocked = arState == ArAvailabilityState.NEEDS_INSTALL ||
-            arState == ArAvailabilityState.UNSUPPORTED ||
-            arState == ArAvailabilityState.SESSION_ERROR
-        onArBlockedChanged(blocked)
+        onArBlockedChanged(false)
     }
 
-    // Pre-flight check before mounting ARScene so SceneView never crashes on missing/busy ARCore
-    LaunchedEffect(retryKey) {
-        arState = ArAvailabilityState.CHECKING
-        arErrorText = null
-
+    // Pre-flight check: use 6DoF ARCore when available, otherwise automatically launch
+    // live CameraX + transparent Filament PBR 3D Sensor AR so EVERY phone can play immediately!
+    LaunchedEffect(Unit) {
         var availability = runCatching {
             ArCoreApk.getInstance().checkAvailability(context)
         }.getOrElse { err ->
-            Log.w(TAG, "ARCore checkAvailability failed", err)
-            arErrorText = err.localizedMessage ?: unavailableMsg
-            arState = ArAvailabilityState.UNSUPPORTED
+            Log.w(TAG, "ARCore unavailable, falling back to 3D Sensor AR", err)
+            arState = ArAvailabilityState.SENSOR_FALLBACK
             return@LaunchedEffect
         }
 
-        // Wait briefly while Play Services checks device ARCore compatibility
         var attempts = 0
-        while (availability.isTransient && attempts < 12) {
-            delay(250L)
+        while (availability.isTransient && attempts < 8) {
+            delay(200L)
             availability = runCatching {
                 ArCoreApk.getInstance().checkAvailability(context)
             }.getOrDefault(ArCoreApk.Availability.UNKNOWN_ERROR)
             attempts++
         }
 
-        arState = when (availability) {
-            ArCoreApk.Availability.SUPPORTED_INSTALLED -> ArAvailabilityState.READY
-            ArCoreApk.Availability.SUPPORTED_NOT_INSTALLED,
-            ArCoreApk.Availability.SUPPORTED_APK_TOO_OLD -> ArAvailabilityState.NEEDS_INSTALL
-            else -> {
-                arErrorText = unavailableMsg
-                ArAvailabilityState.UNSUPPORTED
-            }
+        arState = if (availability == ArCoreApk.Availability.SUPPORTED_INSTALLED) {
+            ArAvailabilityState.READY
+        } else {
+            Log.i(TAG, "ARCore availability=$availability; starting CameraX + 3D PBR Sensor AR")
+            ArAvailabilityState.SENSOR_FALLBACK
         }
     }
 
     when (arState) {
         ArAvailabilityState.READY -> {
-            key(retryKey) {
-                ArCoreActiveScene(
-                    phase = state.phase,
-                    wave = state.wave,
-                    isDeployMode = state.isDeployMode,
-                    deploySelection = state.deploySelection,
-                    isMapExpanded = state.isMapExpanded,
-                    azimuthDeg = state.azimuthDeg,
-                    playerLatitude = state.playerLatitude,
-                    playerLongitude = state.playerLongitude,
-                    fireTriggerId = fireTriggerId,
-                    resetTriggerId = resetTriggerId,
-                    expandTriggerId = expandTriggerId,
-                    placeRequest = placeRequest,
-                    callbacks = callbacks,
-                    onSessionFailure = { error ->
-                        Log.e(TAG, "ARCore session failed", error)
-                        when (error) {
-                            is UnavailableArcoreNotInstalledException,
-                            is UnavailableApkTooOldException,
-                            is UnavailableSdkTooOldException -> {
-                                arErrorText = unavailableMsg
-                                arState = ArAvailabilityState.NEEDS_INSTALL
-                            }
-                            is UnavailableDeviceNotCompatibleException -> {
-                                arErrorText = unavailableMsg
-                                arState = ArAvailabilityState.UNSUPPORTED
-                            }
-                            is CameraNotAvailableException,
-                            is SecurityException -> {
-                                arErrorText = cameraBusyMsg
-                                arState = ArAvailabilityState.SESSION_ERROR
-                            }
-                            else -> {
-                                arErrorText = error.localizedMessage ?: unavailableMsg
-                                arState = ArAvailabilityState.SESSION_ERROR
-                            }
-                        }
-                    },
-                    modifier = modifier,
-                )
-            }
+            ArCoreActiveScene(
+                phase = state.phase,
+                wave = state.wave,
+                isDeployMode = state.isDeployMode,
+                deploySelection = state.deploySelection,
+                isMapExpanded = state.isMapExpanded,
+                azimuthDeg = state.azimuthDeg,
+                playerLatitude = state.playerLatitude,
+                playerLongitude = state.playerLongitude,
+                fireTriggerId = fireTriggerId,
+                resetTriggerId = resetTriggerId,
+                expandTriggerId = expandTriggerId,
+                placeRequest = placeRequest,
+                callbacks = callbacks,
+                onSessionFailure = { error ->
+                    Log.w(TAG, "ARCore session failed, switching to 3D Sensor AR", error)
+                    arState = ArAvailabilityState.SENSOR_FALLBACK
+                },
+                modifier = modifier,
+            )
+        }
+
+        ArAvailabilityState.SENSOR_FALLBACK -> {
+            Sensor3DArSceneView(
+                phase = state.phase,
+                wave = state.wave,
+                isDeployMode = state.isDeployMode,
+                deploySelection = state.deploySelection,
+                isMapExpanded = state.isMapExpanded,
+                azimuthDeg = state.azimuthDeg,
+                pitchDeg = state.pitchDeg,
+                playerLatitude = state.playerLatitude,
+                playerLongitude = state.playerLongitude,
+                fireTriggerId = fireTriggerId,
+                resetTriggerId = resetTriggerId,
+                expandTriggerId = expandTriggerId,
+                placeRequest = placeRequest,
+                callbacks = callbacks,
+                modifier = modifier,
+            )
         }
 
         ArAvailabilityState.CHECKING -> {
@@ -334,33 +316,6 @@ fun DroneArSceneView(
                     )
                 }
             }
-        }
-
-        ArAvailabilityState.NEEDS_INSTALL,
-        ArAvailabilityState.UNSUPPORTED,
-        ArAvailabilityState.SESSION_ERROR -> {
-            ArUnavailableCard(
-                message = arErrorText ?: unavailableMsg,
-                showInstallButton = arState == ArAvailabilityState.NEEDS_INSTALL,
-                onInstallClick = {
-                    val activity = context.findActivity()
-                    if (activity != null) {
-                        runCatching {
-                            ArCoreApk.getInstance().requestInstall(activity, true)
-                        }.onSuccess {
-                            retryKey++
-                        }.onFailure { err ->
-                            Log.w(TAG, "ARCore requestInstall failed", err)
-                            arErrorText = err.localizedMessage ?: unavailableMsg
-                            arState = ArAvailabilityState.SESSION_ERROR
-                        }
-                    } else {
-                        retryKey++
-                    }
-                },
-                onRetryClick = { retryKey++ },
-                modifier = modifier,
-            )
         }
     }
 }

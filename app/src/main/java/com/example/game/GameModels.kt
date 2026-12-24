@@ -218,6 +218,7 @@ data class GameUiState(
     val lockedDroneType: DroneType? = null,
     val lockedDistanceMeters: Float = 0f,
     val isArTracking: Boolean = false,
+    val isSensor3DMode: Boolean = false,
     val hasGlbModel: Boolean = false,
     val fireTriggerId: Long = 0L,
     val resetTriggerId: Long = 0L,

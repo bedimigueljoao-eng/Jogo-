@@ -383,6 +383,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), A
                     lockedDroneType = ar.lockedUnitType,
                     lockedDistanceMeters = ar.lockedDistanceMeters,
                     isArTracking = ar.isTracking,
+                    isSensor3DMode = ar.isSensor3DMode,
                     hasGlbModel = ar.hasGlbModel,
                     fireTriggerId = fireTriggerId,
                     resetTriggerId = resetTriggerId,
