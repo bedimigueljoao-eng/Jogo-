@@ -163,11 +163,12 @@ class OrientationTracker(
     }
 
     private fun computePortraitOrientation(inputMatrix: FloatArray) {
-        // Mandatory upright portrait remapping pointing back camera forward
+        // Upright portrait remapping: Y axis points straight out the rear camera (-Z),
+        // giving true compass North=0° clockwise and positive pitch when tilting upward.
         val ok = SensorManager.remapCoordinateSystem(
             inputMatrix,
             SensorManager.AXIS_X,
-            SensorManager.AXIS_Z,
+            SensorManager.AXIS_MINUS_Z,
             remappedMatrix,
         )
         if (!ok) return

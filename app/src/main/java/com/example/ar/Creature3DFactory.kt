@@ -26,7 +26,7 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 private const val CREATURE_FACTORY_TAG = "Creature3DFactory"
-private const val MAX_ZOMBIE_POOL = 6
+private const val MAX_ZOMBIE_POOL = 8
 private const val MAX_LION_POOL = 4
 
 class Creature3DRig(

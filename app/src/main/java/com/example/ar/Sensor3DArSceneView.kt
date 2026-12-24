@@ -27,6 +27,7 @@ import com.example.game.EnemyAiState
 import com.example.game.GamePhase
 import com.example.game.OffScreenIndicator
 import com.example.game.RadarBlip
+import com.example.game.SpatialRing360
 import com.example.sensor.OrientationTracker
 import com.example.ui.theme.DeepNavy
 import com.google.android.filament.Camera
@@ -102,6 +103,8 @@ private class SensorArRuntime {
     var currentLockedState: String? = null
     var hasSpawnedInitialWave: Boolean = false
     var loggedError: Boolean = false
+    var viewportHorizontalFovDeg: Float = 42f
+    var viewportVerticalFovDeg: Float = 74f
 
     var pendingReset: Boolean = false
     var pendingFireCount: Int = 0
@@ -338,30 +341,23 @@ private fun TransparentFilament3DWorld(
         val baseRad = Math.toRadians(headingDeg.toDouble()).toFloat()
         val roomLeft = (EnemyAiAgent.MAX_ACTIVE_ENEMIES - livingEnemyCount()).coerceAtLeast(0)
         val toSpawn = count.coerceAtMost(roomLeft)
-        val usedAnglesDeg = mutableListOf<Float>()
 
-        repeat(toSpawn) { idx ->
+        // Compass convention: 0° = North (-Z), +90° = East (+X)
+        val spawnPoints = SpatialRing360.generateDistribution(
+            originX = 0f,
+            originZ = 0f,
+            floorY = SENSOR_FLOOR_Y_M,
+            forwardX = sin(baseRad),
+            forwardZ = -cos(baseRad),
+            count = toSpawn,
+        )
+
+        spawnPoints.forEachIndexed { idx, pt ->
             val type = EnemyAiAgent.chooseEnemyType(waveNum, idx)
-            val dist = EnemyAiAgent.spawnTierDistanceMeters(idx)
-
-            var az = when (idx) {
-                0 -> baseRad - 0.22f
-                1 -> baseRad + 0.30f
-                else -> baseRad + (Random.nextFloat() * 2f * PI.toFloat() - PI.toFloat())
-            }
-            repeat(6) {
-                val deg = Math.toDegrees(az.toDouble()).toFloat()
-                if (usedAnglesDeg.any { EnemyAiAgent.angleSeparationDeg(it, deg) < 32f }) {
-                    az += 0.65f
-                }
-            }
-            usedAnglesDeg.add(Math.toDegrees(az.toDouble()).toFloat())
-
-            // Compass convention: 0° = North (-Z), +90° = East (+X)
             spawnCreatureAtWorld(
                 type = type,
-                wx = sin(az) * dist,
-                wz = -cos(az) * dist,
+                wx = pt.worldX,
+                wz = pt.worldZ,
             )
         }
     }
@@ -477,7 +473,10 @@ private fun TransparentFilament3DWorld(
 
                 if (phaseNow == GamePhase.PLAYING && !runtime.hasSpawnedInitialWave) {
                     runtime.hasSpawnedInitialWave = true
-                    val count = (3 + waveNow).coerceAtMost(EnemyAiAgent.MAX_ACTIVE_ENEMIES)
+                    val count = (EnemyAiAgent.MIN_WAVE_ENEMIES + (waveNow - 1)).coerceIn(
+                        EnemyAiAgent.MIN_WAVE_ENEMIES,
+                        EnemyAiAgent.MAX_ACTIVE_ENEMIES,
+                    )
                     spawnSquadAround(azDeg, count = count, waveNum = waveNow)
                 }
 
@@ -486,7 +485,7 @@ private fun TransparentFilament3DWorld(
                     runtime.pendingExpandCount = 0
                     if (phaseNow == GamePhase.PLAYING) {
                         repeat(calls.coerceAtMost(2)) {
-                            spawnSquadAround(azDeg, count = 3, waveNum = waveNow)
+                            spawnSquadAround(azDeg, count = 4, waveNum = waveNow)
                         }
                     }
                 }
@@ -562,16 +561,33 @@ private fun TransparentFilament3DWorld(
                 val offScreen = mutableListOf<OffScreenIndicator>()
 
                 val allowCombat = phaseNow == GamePhase.PLAYING && !deployNow && !mapNow
+                val hFov = runtime.viewportHorizontalFovDeg
+                val vFov = runtime.viewportVerticalFovDeg
                 val unitIter = runtime.activeUnits.listIterator()
                 while (unitIter.hasNext()) {
                     val u = unitIter.next()
                     val agent = u.agent
+
+                    val fovPre = SpatialRing360.evaluateVisibility(
+                        camX = 0f,
+                        camY = 0f,
+                        camZ = 0f,
+                        fwdX = fwdX,
+                        fwdY = fwdY,
+                        fwdZ = fwdZ,
+                        targetX = agent.worldX,
+                        targetY = agent.floorY + u.rig.hitCenterHeightMeters,
+                        targetZ = agent.worldZ,
+                        horizontalFovDeg = hFov,
+                        verticalFovDeg = vFov,
+                    )
 
                     val tickRes = agent.tick(
                         dt = dt,
                         playerX = 0f,
                         playerZ = 0f,
                         allowCombatAttacks = allowCombat,
+                        isInPlayerFov = fovPre.isInCameraFov,
                     )
                     if (tickRes.didAttackPlayer && allowCombat) {
                         currentCallbacks.onEnemyShotPlayer(tickRes.attackDamage)
@@ -592,7 +608,20 @@ private fun TransparentFilament3DWorld(
                     val dx = agent.worldX
                     val dy = agent.floorY + u.rig.hitCenterHeightMeters
                     val dz = agent.worldZ
-                    val distMeters = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.1f)
+                    val fov = SpatialRing360.evaluateVisibility(
+                        camX = 0f,
+                        camY = 0f,
+                        camZ = 0f,
+                        fwdX = fwdX,
+                        fwdY = fwdY,
+                        fwdZ = fwdZ,
+                        targetX = dx,
+                        targetY = dy,
+                        targetZ = dz,
+                        horizontalFovDeg = hFov,
+                        verticalFovDeg = vFov,
+                    )
+                    val distMeters = fov.distanceMeters
 
                     if (agent.state == EnemyAiState.ATTACK || (agent.state == EnemyAiState.CHASE && distMeters < 3.6f)) {
                         hasDangerAlert = true
@@ -608,22 +637,13 @@ private fun TransparentFilament3DWorld(
                         }
                     }
 
-                    val fwdDot = dx * hFwdX + dz * hFwdZ
-                    val rightDot = dx * hRightX + dz * hRightZ
-                    val relAzDeg = OrientationTracker.normalizeAngleSigned(
-                        Math.toDegrees(atan2(rightDot.toDouble(), fwdDot.toDouble())).toFloat()
-                    )
-                    val horizDist = sqrt(dx * dx + dz * dz).coerceAtLeast(0.01f)
-                    val enemyPitchDeg = Math.toDegrees(atan2(dy.toDouble(), horizDist.toDouble())).toFloat()
-                    val relPitchDeg = enemyPitchDeg - ptDeg
-
                     blips.add(
                         RadarBlip(
                             id = agent.id,
                             latitude = currentLat,
                             longitude = currentLon,
-                            bearingDeg = OrientationTracker.normalizeAzimuth360(azDeg + relAzDeg),
-                            relativeAzimuthDeg = relAzDeg,
+                            bearingDeg = OrientationTracker.normalizeAzimuth360(azDeg + fov.relAzimuthDeg),
+                            relativeAzimuthDeg = fov.relAzimuthDeg,
                             distanceMeters = distMeters,
                             type = agent.type,
                             isCharging = agent.isThreatening,
@@ -632,11 +652,11 @@ private fun TransparentFilament3DWorld(
                         )
                     )
 
-                    if (abs(relAzDeg) > 30f || abs(relPitchDeg) > 37.5f) {
+                    if (!fov.isInCameraFov) {
                         offScreen.add(
                             OffScreenIndicator(
-                                deltaAzimuthDeg = relAzDeg,
-                                deltaPitchDeg = relPitchDeg,
+                                deltaAzimuthDeg = fov.relAzimuthDeg,
+                                deltaPitchDeg = fov.relPitchDeg,
                                 distanceMeters = distMeters,
                                 type = agent.type,
                                 isCharging = agent.isThreatening,
@@ -754,12 +774,24 @@ private fun TransparentFilament3DWorld(
                     clear = true
                     clearColor = floatArrayOf(0f, 0f, 0f, 0f)
                 }
+                val vFovDeg = 76.0
                 cameraNode.setProjection(
-                    fovInDegrees = 70.0,
+                    fovInDegrees = vFovDeg,
                     near = 0.05f,
                     far = 60f,
                     direction = Camera.Fov.VERTICAL,
                 )
+                addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+                    val w = (right - left).toFloat()
+                    val h = (bottom - top).toFloat()
+                    if (w > 1f && h > 1f) {
+                        val aspect = w / h
+                        val vHalfRad = Math.toRadians(vFovDeg * 0.5)
+                        val hFov = Math.toDegrees(2.0 * kotlin.math.atan(kotlin.math.tan(vHalfRad) * aspect)).toFloat()
+                        runtime.viewportHorizontalFovDeg = hFov.coerceIn(32f, 75f)
+                        runtime.viewportVerticalFovDeg = vFovDeg.toFloat()
+                    }
+                }
             }
         },
     )

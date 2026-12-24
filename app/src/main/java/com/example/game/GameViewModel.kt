@@ -116,7 +116,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), A
         seedDistantGpsThreats(fix.latitude, fix.longitude)
 
         waveBannerText = "ONDA 1"
-        waveBannerSubtitle = "ZOMBIES E LEÕES · 2m / 5m / 10m"
+        waveBannerSubtitle = "360° À TUA VOLTA · ZOMBIES E LEÕES"
         waveBannerTimer = 2.4f
         audio.playWaveStart()
     }

@@ -34,6 +34,7 @@ import com.example.game.GamePhase
 import com.example.game.GameUiState
 import com.example.game.OffScreenIndicator
 import com.example.game.RadarBlip
+import com.example.game.SpatialRing360
 import com.example.sensor.OrientationTracker
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.NeonCyan
@@ -503,38 +504,29 @@ private fun ArCoreActiveScene(
         val forward = camPose.zAxis // ARCore camera forward is -Z
         val fwdX = -forward[0]
         val fwdZ = -forward[2]
-        val baseYawRad = atan2(fwdX.toDouble(), fwdZ.toDouble()).toFloat()
 
         val roomLeft = (EnemyAiAgent.MAX_ACTIVE_ENEMIES - livingEnemyCount()).coerceAtLeast(0)
         val toSpawn = count.coerceAtMost(roomLeft)
 
-        val usedAnglesDeg = mutableListOf<Float>()
-        repeat(toSpawn) { idx ->
+        // Distribute every enemy across distinct 360° compass sectors around the player's
+        // initial position and camera heading (Front, Right, Back, Left, and diagonals).
+        val spawnPoints = SpatialRing360.generateDistribution(
+            originX = camX,
+            originZ = camZ,
+            floorY = floorY,
+            forwardX = fwdX,
+            forwardZ = fwdZ,
+            count = toSpawn,
+        )
+
+        spawnPoints.forEachIndexed { idx, pt ->
             val type = EnemyAiAgent.chooseEnemyType(waveNum, idx)
-            val distMeters = EnemyAiAgent.spawnTierDistanceMeters(idx)
-
-            // Spread enemies around the player (first 2 visible in front so player spots them right away)
-            var angleRad = when (idx) {
-                0 -> baseYawRad - 0.22f // ~2m front-left
-                1 -> baseYawRad + 0.30f // ~5m front-right
-                else -> baseYawRad + (Random.nextFloat() * 2f * PI.toFloat() - PI.toFloat())
-            }
-
-            // Avoid stacking multiple creatures at the same angular line
-            repeat(6) {
-                val deg = Math.toDegrees(angleRad.toDouble()).toFloat()
-                if (usedAnglesDeg.any { EnemyAiAgent.angleSeparationDeg(it, deg) < 32f }) {
-                    angleRad += 0.65f
-                }
-            }
-            usedAnglesDeg.add(Math.toDegrees(angleRad.toDouble()).toFloat())
-
             spawnCreatureInWorld(
                 session = session,
                 type = type,
-                worldX = camX + sin(angleRad) * distMeters,
-                floorY = floorY,
-                worldZ = camZ + cos(angleRad) * distMeters,
+                worldX = pt.worldX,
+                floorY = pt.worldY,
+                worldZ = pt.worldZ,
                 playerX = camX,
                 playerZ = camZ,
             )
@@ -703,10 +695,13 @@ private fun ArCoreActiveScene(
                 val deployNow = currentIsDeployMode
                 val mapNow = currentIsMapExpanded
 
-                // Spawn initial wave on live tracking at 2m / 5m / 10m rings
+                // Spawn initial wave distributed across the full 360° around the player (6 to 8 enemies)
                 if (isTracking && phaseNow == GamePhase.PLAYING && !runtime.hasSpawnedInitialWave) {
                     runtime.hasSpawnedInitialWave = true
-                    val count = (3 + waveNow).coerceAtMost(EnemyAiAgent.MAX_ACTIVE_ENEMIES)
+                    val count = (EnemyAiAgent.MIN_WAVE_ENEMIES + (waveNow - 1)).coerceIn(
+                        EnemyAiAgent.MIN_WAVE_ENEMIES,
+                        EnemyAiAgent.MAX_ACTIVE_ENEMIES,
+                    )
                     spawnWaveSquad(session, frame, camPose, count = count, waveNum = waveNow)
                 }
 
@@ -716,7 +711,7 @@ private fun ArCoreActiveScene(
                     runtime.pendingExpandCount = 0
                     if (isTracking && phaseNow == GamePhase.PLAYING) {
                         repeat(expandCalls.coerceAtMost(2)) {
-                            spawnWaveSquad(session, frame, camPose, count = 3, waveNum = waveNow)
+                            spawnWaveSquad(session, frame, camPose, count = 4, waveNum = waveNow)
                         }
                     }
                 }
@@ -777,19 +772,55 @@ private fun ArCoreActiveScene(
                 val hRightZ = hFwdX
                 val camPitchDeg = Math.toDegrees(atan2(fwdY.toDouble(), horizFwdLen.toDouble())).toFloat()
 
+                // Compute portrait horizontal/vertical FOV from ARCore camera intrinsics when valid
+                val (camHFovDeg, camVFovDeg) = runCatching {
+                    val intrinsics = frame.camera.imageIntrinsics
+                    val dims = intrinsics.imageDimensions
+                    val fl = intrinsics.focalLength
+                    if (dims[0] > 0 && dims[1] > 0 && fl[0] > 1f && fl[1] > 1f) {
+                        val fovSensorX = Math.toDegrees(2.0 * kotlin.math.atan((dims[0] / 2.0) / fl[0])).toFloat()
+                        val fovSensorY = Math.toDegrees(2.0 * kotlin.math.atan((dims[1] / 2.0) / fl[1])).toFloat()
+                        // Camera sensor is typically landscape, so swap for portrait display
+                        minOf(fovSensorX, fovSensorY).coerceIn(38f, 68f) to
+                            maxOf(fovSensorX, fovSensorY).coerceIn(52f, 82f)
+                    } else {
+                        SpatialRing360.DEFAULT_HORIZONTAL_FOV_DEG to SpatialRing360.DEFAULT_VERTICAL_FOV_DEG
+                    }
+                }.getOrDefault(SpatialRing360.DEFAULT_HORIZONTAL_FOV_DEG to SpatialRing360.DEFAULT_VERTICAL_FOV_DEG)
+
                 val allowCombat = phaseNow == GamePhase.PLAYING && !deployNow && !mapNow
                 val unitIter = runtime.activeUnits.listIterator()
                 while (unitIter.hasNext()) {
                     val u = unitIter.next()
                     val agent = u.agent
 
-                    // Freeze AI simulation while ARCore loses tracking so world positions never drift
+                    // Live world position anchored to ARCore AnchorNode
+                    val localXPre = agent.worldX - u.anchorWorldX
+                    val localZPre = agent.worldZ - u.anchorWorldZ
+                    val apPre = u.anchorNode.worldPosition
+                    val fovPre = SpatialRing360.evaluateVisibility(
+                        camX = camX,
+                        camY = camY,
+                        camZ = camZ,
+                        fwdX = fwdX,
+                        fwdY = fwdY,
+                        fwdZ = fwdZ,
+                        targetX = apPre.x + localXPre,
+                        targetY = apPre.y + u.rig.hitCenterHeightMeters,
+                        targetZ = apPre.z + localZPre,
+                        horizontalFovDeg = camHFovDeg,
+                        verticalFovDeg = camVFovDeg,
+                    )
+
+                    // Freeze AI simulation while ARCore loses tracking so world positions never drift;
+                    // unalerted enemies outside camera FOV remain patrolling their assigned sector!
                     if (isTracking) {
                         val tickRes = agent.tick(
                             dt = dt,
                             playerX = camX,
                             playerZ = camZ,
                             allowCombatAttacks = allowCombat,
+                            isInPlayerFov = fovPre.isInCameraFov,
                         )
                         if (tickRes.didAttackPlayer && allowCombat) {
                             currentCallbacks.onEnemyShotPlayer(tickRes.attackDamage)
@@ -821,13 +852,26 @@ private fun ArCoreActiveScene(
                     val dx = wx - camX
                     val dy = wy - camY
                     val dz = wz - camZ
-                    val distMeters = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.1f)
+                    val fov = SpatialRing360.evaluateVisibility(
+                        camX = camX,
+                        camY = camY,
+                        camZ = camZ,
+                        fwdX = fwdX,
+                        fwdY = fwdY,
+                        fwdZ = fwdZ,
+                        targetX = wx,
+                        targetY = wy,
+                        targetZ = wz,
+                        horizontalFovDeg = camHFovDeg,
+                        verticalFovDeg = camVFovDeg,
+                    )
+                    val distMeters = fov.distanceMeters
 
                     if (agent.state == EnemyAiState.ATTACK || (agent.state == EnemyAiState.CHASE && distMeters < 3.6f)) {
                         hasDangerAlert = true
                     }
 
-                    // Center-camera 3D raycast sphere hit detection
+                    // Center-camera 3D raycast sphere hit detection (only when target is in front)
                     val projDot = dx * fwdX + dy * fwdY + dz * fwdZ
                     val colliderRadius = u.rig.hitRadiusMeters + 0.14f
                     if (projDot > 0.25f) {
@@ -838,22 +882,13 @@ private fun ArCoreActiveScene(
                         }
                     }
 
-                    val fwdDot = dx * hFwdX + dz * hFwdZ
-                    val rightDot = dx * hRightX + dz * hRightZ
-                    val relAzDeg = OrientationTracker.normalizeAngleSigned(
-                        Math.toDegrees(atan2(rightDot.toDouble(), fwdDot.toDouble())).toFloat()
-                    )
-                    val horizDist = sqrt(dx * dx + dz * dz).coerceAtLeast(0.01f)
-                    val enemyPitchDeg = Math.toDegrees(atan2(dy.toDouble(), horizDist.toDouble())).toFloat()
-                    val relPitchDeg = enemyPitchDeg - camPitchDeg
-
                     blips.add(
                         RadarBlip(
                             id = agent.id,
                             latitude = currentLat,
                             longitude = currentLon,
-                            bearingDeg = OrientationTracker.normalizeAzimuth360(currentAzimuth + relAzDeg),
-                            relativeAzimuthDeg = relAzDeg,
+                            bearingDeg = OrientationTracker.normalizeAzimuth360(currentAzimuth + fov.relAzimuthDeg),
+                            relativeAzimuthDeg = fov.relAzimuthDeg,
                             distanceMeters = distMeters,
                             type = agent.type,
                             isCharging = agent.isThreatening,
@@ -862,11 +897,11 @@ private fun ArCoreActiveScene(
                         )
                     )
 
-                    if (abs(relAzDeg) > 30f || abs(relPitchDeg) > 37.5f) {
+                    if (!fov.isInCameraFov) {
                         offScreen.add(
                             OffScreenIndicator(
-                                deltaAzimuthDeg = relAzDeg,
-                                deltaPitchDeg = relPitchDeg,
+                                deltaAzimuthDeg = fov.relAzimuthDeg,
+                                deltaPitchDeg = fov.relPitchDeg,
                                 distanceMeters = distMeters,
                                 type = agent.type,
                                 isCharging = agent.isThreatening,

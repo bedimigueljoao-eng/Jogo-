@@ -51,7 +51,7 @@ fun ArEdgeIndicatorsOverlay(
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
 
-        for (item in state.offScreenIndicators.take(6)) {
+        for (item in state.offScreenIndicators.take(8)) {
             val color = when {
                 item.isCharging -> EnemyLaserRed
                 item.type == DroneType.ZOMBIE -> WarriorEmerald

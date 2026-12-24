@@ -45,6 +45,8 @@ class EnemyAiAgent(
     val maxHp: Int = type.maxHp,
     initialState: EnemyAiState = EnemyAiState.PATROL,
 ) {
+    val anchorOriginX: Float = worldX
+    val anchorOriginZ: Float = worldZ
     var state: EnemyAiState = initialState
         private set
 
@@ -54,12 +56,14 @@ class EnemyAiAgent(
     var hitFlashTimer: Float = 0f
     var lungeOffset: Float = 0f
     var patrolAngleRad: Float = Random.nextFloat() * (Math.PI.toFloat() * 2f)
-    var patrolRadiusMeters: Float = if (type == DroneType.LION) 1.8f else 1.2f
+    var patrolRadiusMeters: Float = if (type == DroneType.LION) 0.75f else 0.55f
+    var maxLeashRadiusMeters: Float = if (type == DroneType.LION) 5.5f else 4.5f
     var deathProgress: Float = 0f // 0..1 collapse animation
     var stridePhase: Float = Random.nextFloat() * 6.28f
 
-    private var wasAlerted: Boolean = false
-    private var idleDurationSec: Float = 1.2f + Random.nextFloat() * 1.4f
+    var wasAlerted: Boolean = false
+        private set
+    private var idleDurationSec: Float = 1.6f + Random.nextFloat() * 1.4f
     private var patrolDurationSec: Float = 3.2f + Random.nextFloat() * 2.5f
 
     val detectRangeMeters: Float = when (type) {
@@ -128,6 +132,7 @@ class EnemyAiAgent(
         playerX: Float,
         playerZ: Float,
         allowCombatAttacks: Boolean,
+        isInPlayerFov: Boolean = true,
     ): EnemyAiTickResult {
         if (hitFlashTimer > 0f) hitFlashTimer = (hitFlashTimer - dt).coerceAtLeast(0f)
         if (attackCooldownTimer > 0f) attackCooldownTimer = (attackCooldownTimer - dt).coerceAtLeast(0f)
@@ -148,7 +153,11 @@ class EnemyAiAgent(
             EnemyAiState.IDLE -> {
                 animTimeSec += dt * 0.22f
                 stridePhase += dt * 1.4f
-                if (distMeters <= detectRangeMeters && allowCombatAttacks) {
+                val canDetect = allowCombatAttacks && (
+                    (isInPlayerFov && distMeters <= detectRangeMeters) ||
+                        distMeters <= PROXIMITY_DETECT_RANGE_M
+                    )
+                if (canDetect) {
                     state = EnemyAiState.DETECT
                     stateTimer = 0f
                     if (!wasAlerted) {
@@ -165,13 +174,13 @@ class EnemyAiAgent(
             EnemyAiState.PATROL -> {
                 animTimeSec += dt * 0.80f
                 stridePhase += dt * 4.0f
-                patrolAngleRad += dt * (if (type == DroneType.LION) 0.55f else 0.35f)
+                patrolAngleRad += dt * (if (type == DroneType.LION) 0.45f else 0.28f)
                 val targetX = patrolCenterX + cos(patrolAngleRad) * patrolRadiusMeters
                 val targetZ = patrolCenterZ + sin(patrolAngleRad) * patrolRadiusMeters
                 val px = targetX - worldX
                 val pz = targetZ - worldZ
                 val pDist = sqrt(px * px + pz * pz).coerceAtLeast(0.01f)
-                val step = (moveSpeedMetersPerSec * 0.45f * dt).coerceAtMost(pDist)
+                val step = (moveSpeedMetersPerSec * 0.35f * dt).coerceAtMost(pDist)
                 worldX += (px / pDist) * step
                 worldZ += (pz / pDist) * step
                 facingYawDeg = lerpAngleDeg(
@@ -180,7 +189,11 @@ class EnemyAiAgent(
                     (dt * 4.5f).coerceIn(0f, 1f),
                 )
 
-                if (distMeters <= detectRangeMeters && allowCombatAttacks) {
+                val canDetect = allowCombatAttacks && (
+                    (isInPlayerFov && distMeters <= detectRangeMeters) ||
+                        distMeters <= PROXIMITY_DETECT_RANGE_M
+                    )
+                if (canDetect) {
                     state = EnemyAiState.DETECT
                     stateTimer = 0f
                     if (!wasAlerted) {
@@ -190,7 +203,7 @@ class EnemyAiAgent(
                 } else if (stateTimer >= patrolDurationSec) {
                     state = EnemyAiState.IDLE
                     stateTimer = 0f
-                    idleDurationSec = 1.0f + Random.nextFloat() * 1.3f
+                    idleDurationSec = 1.4f + Random.nextFloat() * 1.4f
                 }
             }
 
@@ -262,6 +275,17 @@ class EnemyAiAgent(
             }
         }
 
+        // Soft anchor leash: keep enemies tied to their original AR spatial sector so anchors stay stable
+        if (state != EnemyAiState.DEAD) {
+            val ldx = worldX - anchorOriginX
+            val ldz = worldZ - anchorOriginZ
+            val lDist = sqrt(ldx * ldx + ldz * ldz)
+            if (lDist > maxLeashRadiusMeters && lDist > 0.001f) {
+                worldX = anchorOriginX + (ldx / lDist) * maxLeashRadiusMeters
+                worldZ = anchorOriginZ + (ldz / lDist) * maxLeashRadiusMeters
+            }
+        }
+
         // Hard minimum clearance so enemies never clip inside the player's phone camera
         val postDx = playerX - worldX
         val postDz = playerZ - worldZ
@@ -282,10 +306,12 @@ class EnemyAiAgent(
 
     companion object {
         const val MIN_PLAYER_CLEARANCE_M = 1.35f
+        const val PROXIMITY_DETECT_RANGE_M = 2.3f
         const val SPAWN_DIST_SHORT_M = 2.0f
         const val SPAWN_DIST_MEDIUM_M = 5.0f
         const val SPAWN_DIST_LONG_M = 10.0f
-        const val MAX_ACTIVE_ENEMIES = 6
+        const val MAX_ACTIVE_ENEMIES = 8
+        const val MIN_WAVE_ENEMIES = 6
 
         /**
          * Returns the requested tactical AR survival spawn distance tiers (2m, 5m, 10m)
