@@ -6,7 +6,6 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -29,7 +28,6 @@ import com.example.game.OffScreenIndicator
 import com.example.game.RadarBlip
 import com.example.game.SpatialRing360
 import com.example.sensor.OrientationTracker
-import com.example.ui.theme.DeepNavy
 import com.google.android.filament.Camera
 import com.google.android.filament.View
 import dev.romainguy.kotlin.math.Float3
@@ -54,7 +52,7 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 private const val SENSOR_AR_TAG = "Sensor3DArSceneView"
-private const val SENSOR_FLOOR_Y_M = -1.45f
+private const val SENSOR_FLOOR_Y_M = -1.30f
 
 private class ActiveSensorSurvivalUnit(
     val agent: EnemyAiAgent,
@@ -137,9 +135,7 @@ fun Sensor3DArSceneView(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(DeepNavy),
+        modifier = modifier.fillMaxSize(),
     ) {
         LiveCameraXBackdrop(modifier = Modifier.fillMaxSize())
 
@@ -169,6 +165,9 @@ private fun LiveCameraXBackdrop(modifier: Modifier = Modifier) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val previewView = remember(context) {
         PreviewView(context).apply {
+            // PERFORMANCE uses a default-Z SurfaceView (Z=-2) so the transparent Filament 3D SceneView
+            // with setZOrderMediaOverlay(true) (Z=-1) renders ON TOP of the camera and BELOW the HUD (Z=0).
+            // (COMPATIBLE uses TextureView at Z=0, which completely hides a Z=-1 SurfaceView!)
             implementationMode = PreviewView.ImplementationMode.PERFORMANCE
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
@@ -354,10 +353,14 @@ private fun TransparentFilament3DWorld(
 
         spawnPoints.forEachIndexed { idx, pt ->
             val type = EnemyAiAgent.chooseEnemyType(waveNum, idx)
-            spawnCreatureAtWorld(
+            val spawned = spawnCreatureAtWorld(
                 type = type,
                 wx = pt.worldX,
                 wz = pt.worldZ,
+            )
+            Log.i(
+                SENSOR_AR_TAG,
+                "360 spawn[$idx] sector=${pt.sectorName} angle=${"%.1f".format(pt.angleFromFrontDeg)}° dist=${"%.1f".format(pt.distanceMeters)}m pos=(${"%.2f".format(pt.worldX)},$SENSOR_FLOOR_Y_M,${"%.2f".format(pt.worldZ)}) type=$type ok=$spawned",
             )
         }
     }
@@ -781,16 +784,18 @@ private fun TransparentFilament3DWorld(
                     far = 60f,
                     direction = Camera.Fov.VERTICAL,
                 )
-                addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
-                    val w = (right - left).toFloat()
-                    val h = (bottom - top).toFloat()
-                    if (w > 1f && h > 1f) {
-                        val aspect = w / h
+                fun updateViewportFov(w: Int, h: Int) {
+                    if (w > 1 && h > 1) {
+                        val aspect = w.toFloat() / h.toFloat()
                         val vHalfRad = Math.toRadians(vFovDeg * 0.5)
                         val hFov = Math.toDegrees(2.0 * kotlin.math.atan(kotlin.math.tan(vHalfRad) * aspect)).toFloat()
                         runtime.viewportHorizontalFovDeg = hFov.coerceIn(32f, 75f)
                         runtime.viewportVerticalFovDeg = vFovDeg.toFloat()
                     }
+                }
+                updateViewportFov(width, height)
+                addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+                    updateViewportFov(right - left, bottom - top)
                 }
             }
         },

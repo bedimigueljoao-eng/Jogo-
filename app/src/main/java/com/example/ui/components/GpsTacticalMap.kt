@@ -202,10 +202,15 @@ fun CircularGpsMinimap(
                 style = Stroke(width = 2.dp.toPx()),
             )
 
-            // Blips at real GPS bearings & meter distances
+            // Blips using dual-zone radial scale: 0..10m AR ring maps to 18%..62% of radar radius
+            // so 360° enemies around the player are clearly visible in EVERY direction!
             for (blip in state.radarBlips) {
                 val polarRad = (blip.relativeAzimuthDeg - 90f) * (PI / 180.0)
-                val normDist = (blip.distanceMeters / maxMeters).coerceIn(0.12f, 0.94f)
+                val normDist = if (blip.distanceMeters <= 10f) {
+                    0.18f + (blip.distanceMeters / 10f).coerceIn(0f, 1f) * 0.44f
+                } else {
+                    0.62f + ((blip.distanceMeters - 10f) / (maxMeters - 10f)).coerceIn(0f, 1f) * 0.32f
+                }
                 val bx = center.x + (cos(polarRad) * normDist * (radius - 6.dp.toPx())).toFloat()
                 val by = center.y + (sin(polarRad) * normDist * (radius - 6.dp.toPx())).toFloat()
 
@@ -226,7 +231,7 @@ fun CircularGpsMinimap(
                     }
                     drawCircle(
                         color = DangerRed,
-                        radius = 3.5.dp.toPx(),
+                        radius = 3.8.dp.toPx(),
                         center = Offset(bx, by),
                     )
                 }
@@ -303,14 +308,15 @@ fun FullScreenGpsMapOverlay(
             val maxRadius = size.minDimension * 0.44f
             val maxMeters = GameUiState.MAX_SPAWN_DISTANCE_M
 
-            // Subtle meter rings (20m, 40m, 60m, 80m)
-            for (meters in listOf(20, 40, 60, 80)) {
-                val r = (meters / maxMeters) * maxRadius
+            // Dual-zone meter rings (3m, 6m, 10m AR inner + 80m GPS outer)
+            val rings = listOf(3 to 0.24f, 6 to 0.42f, 10 to 0.62f, 80 to 0.95f)
+            for ((meters, frac) in rings) {
+                val r = frac * maxRadius
                 drawCircle(
-                    color = NeonCyan.copy(alpha = if (meters == 40) 0.42f else 0.24f),
+                    color = NeonCyan.copy(alpha = if (meters == 10) 0.50f else 0.24f),
                     radius = r,
                     center = center,
-                    style = Stroke(width = 1.2.dp.toPx()),
+                    style = Stroke(width = if (meters == 10) 1.6.dp.toPx() else 1.2.dp.toPx()),
                 )
                 labelPaint.color = android.graphics.Color.argb(200, 0, 229, 255)
                 labelPaint.textSize = 11.dp.toPx()
@@ -358,10 +364,15 @@ fun FullScreenGpsMapOverlay(
                 size = Size(maxRadius * 2f, maxRadius * 2f),
             )
 
-            // Draw anchored bases + red enemy markers with exact distances
+            // Draw anchored bases + red enemy markers using dual-zone radial scale
             for (blip in state.radarBlips) {
                 val polarRad = (blip.relativeAzimuthDeg - 90f) * (PI / 180.0)
-                val distPx = (blip.distanceMeters / maxMeters).coerceIn(0.08f, 0.96f) * maxRadius
+                val normDist = if (blip.distanceMeters <= 10f) {
+                    0.16f + (blip.distanceMeters / 10f).coerceIn(0f, 1f) * 0.46f
+                } else {
+                    0.62f + ((blip.distanceMeters - 10f) / (maxMeters - 10f)).coerceIn(0f, 1f) * 0.34f
+                }
+                val distPx = normDist * maxRadius
                 val bx = center.x + (cos(polarRad) * distPx).toFloat()
                 val by = center.y + (sin(polarRad) * distPx).toFloat()
 

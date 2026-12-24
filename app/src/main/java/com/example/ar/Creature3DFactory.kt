@@ -157,19 +157,13 @@ class Creature3DFactory(
         flags[freeIdx] = true
         val filamentInstance = pool[freeIdx]
 
-        val targetScaleUnits = when (type) {
-            DroneType.LION -> 1.85f
+        val desiredHeight = when (type) {
+            DroneType.LION -> 1.15f
             DroneType.ZOMBIE_BRUTE -> 2.15f
             DroneType.ZOMBIE_RUNNER -> 1.68f
             else -> 1.82f
         }
-        val heightMeters = when (type) {
-            DroneType.LION -> 1.38f
-            DroneType.ZOMBIE_BRUTE -> 2.15f
-            DroneType.ZOMBIE_RUNNER -> 1.68f
-            else -> 1.82f
-        }
-        val hitCenterY = if (isLion) 0.70f else heightMeters * 0.56f
+        val hitCenterY = if (isLion) 0.58f else desiredHeight * 0.56f
         val hitRadius = when (type) {
             DroneType.LION -> 0.78f
             DroneType.ZOMBIE_BRUTE -> 0.74f
@@ -182,11 +176,33 @@ class Creature3DFactory(
         val modelNode = runCatching {
             ModelNode(
                 modelInstance = filamentInstance,
-                scaleToUnits = targetScaleUnits,
-                centerOrigin = Float3(0f, -1f, 0f),
+                autoAnimate = false,
+                scaleToUnits = null,
+                centerOrigin = null,
             ).apply {
+                // Ground precisely using the real GLB bounding box:
+                // SceneView's centerOrigin(Float3(0,-1,0)) ADDS origin*size, which buries models underground!
+                val box = boundingBox
+                val cx = box.center[0]
+                val cy = box.center[1]
+                val cz = box.center[2]
+                val hx = box.halfExtent[0]
+                val hy = box.halfExtent[1]
+                val rawHeight = (hy * 2f).coerceAtLeast(0.01f)
+                val minY = cy - hy
+                val uniformScale = desiredHeight / rawHeight
+                scale = Scale(uniformScale)
+                position = Position(
+                    x = -cx * uniformScale,
+                    y = -minY * uniformScale,
+                    z = -cz * uniformScale,
+                )
                 isShadowCaster = true
                 isShadowReceiver = true
+                Log.i(
+                    CREATURE_FACTORY_TAG,
+                    "Acquired $type GLB: rawH=$rawHeight minY=$minY scale=$uniformScale halfX=$hx",
+                )
             }
         }.onFailure { err ->
             Log.e(CREATURE_FACTORY_TAG, "ModelNode setup failed for $type", err)
@@ -210,31 +226,31 @@ class Creature3DFactory(
             CylinderNode(
                 engine = engine,
                 radius = shadowRadius,
-                height = 0.008f,
+                height = 0.012f,
                 materialInstance = materials.shadowDisc,
             ).apply {
-                position = Position(0f, 0.005f, 0f)
+                position = Position(0f, 0.008f, 0f)
             }
         )
 
-        // Subtle diegetic tactical threat ring on the floor (changes color with AI state!)
+        // Diegetic tactical threat ring on the floor (changes color with AI state!)
         val statusRing = CylinderNode(
             engine = engine,
-            radius = shadowRadius + 0.14f,
-            height = 0.006f,
+            radius = shadowRadius + 0.16f,
+            height = 0.016f,
             materialInstance = materials.ringNeutral,
         ).apply {
-            position = Position(0f, 0.003f, 0f)
+            position = Position(0f, 0.004f, 0f)
         }
         root.addChildNode(statusRing)
 
         // Floating 3D world-space health bar right above the creature's head
-        val hpBarY = heightMeters + if (isLion) 0.25f else 0.22f
+        val hpBarY = desiredHeight + if (isLion) 0.28f else 0.24f
         val barWidth = if (isLion || type == DroneType.ZOMBIE_BRUTE) 0.86f else 0.68f
         root.addChildNode(
             CubeNode(
                 engine = engine,
-                size = Size(barWidth + 0.04f, 0.08f, 0.025f),
+                size = Size(barWidth + 0.04f, 0.09f, 0.028f),
                 materialInstance = materials.hpBgDark,
             ).apply {
                 position = Position(0f, hpBarY, 0f)
@@ -242,7 +258,7 @@ class Creature3DFactory(
         )
         val hpFillCube = CubeNode(
             engine = engine,
-            size = Size(barWidth, 0.056f, 0.032f),
+            size = Size(barWidth, 0.064f, 0.036f),
             materialInstance = materials.hpGreen,
         )
         val hpFillNode = Node(engine = engine).apply {
@@ -259,7 +275,7 @@ class Creature3DFactory(
             hpFillNode = hpFillNode,
             hpFillMaterialNode = hpFillCube,
             statusRingNode = statusRing,
-            baseHeightMeters = heightMeters,
+            baseHeightMeters = desiredHeight,
             hitCenterHeightMeters = hitCenterY,
             hitRadiusMeters = hitRadius,
             isLion = isLion,
