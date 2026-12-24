@@ -402,21 +402,21 @@ fun BottomCombatControls(
                         )
                         DeployChip(
                             label = stringResource(R.string.hud_deploy_drone),
-                            accent = DroneScoutCyan,
+                            accent = WarriorEmerald,
                             selected = state.deploySelection == DeploySelection.DRONE,
                             onClick = { onSelectDeployType(DeploySelection.DRONE) },
                             testTag = "deploy_drone_chip",
                         )
                         DeployChip(
                             label = stringResource(R.string.hud_deploy_bandit),
-                            accent = BanditMagenta,
+                            accent = WarningAmber,
                             selected = state.deploySelection == DeploySelection.BANDIT,
                             onClick = { onSelectDeployType(DeploySelection.BANDIT) },
                             testTag = "deploy_bandit_chip",
                         )
                         DeployChip(
                             label = stringResource(R.string.hud_deploy_warrior),
-                            accent = WarriorEmerald,
+                            accent = BanditMagenta,
                             selected = state.deploySelection == DeploySelection.WARRIOR,
                             onClick = { onSelectDeployType(DeploySelection.WARRIOR) },
                             testTag = "deploy_warrior_chip",
@@ -443,8 +443,13 @@ fun BottomCombatControls(
                         border = BorderStroke(1.5.dp, WarningAmber),
                     ) {
                         Text(
-                            text = if (state.lockedDistanceMeters > 0f) {
-                                stringResource(R.string.ar_locked_distance, state.lockedDistanceMeters)
+                            text = if (state.lockedDistanceMeters > 0f && state.lockedDroneType != null) {
+                                stringResource(
+                                    R.string.ar_locked_distance,
+                                    state.lockedDroneType.displayNamePt,
+                                    state.lockedDistanceMeters,
+                                    state.lockedEnemyState ?: "ALVO",
+                                )
                             } else {
                                 stringResource(R.string.lock_on_fire_hint)
                             },

@@ -116,7 +116,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), A
         seedDistantGpsThreats(fix.latitude, fix.longitude)
 
         waveBannerText = "ONDA 1"
-        waveBannerSubtitle = "ARCORE 3D · 2–8m | GPS 15–80m"
+        waveBannerSubtitle = "ZOMBIES E LEÕES · 2m / 5m / 10m"
         waveBannerTimer = 2.4f
         audio.playWaveStart()
     }
@@ -185,7 +185,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), A
         val fix = gpsTracker.location.value
         seedDistantGpsThreats(fix.latitude, fix.longitude)
         waveBannerText = "FRONTEIRA $frontierLevel"
-        waveBannerSubtitle = "MAIS DRONES 3D E BANDIDOS NA ZONA"
+        waveBannerSubtitle = "MAIS ZOMBIES E LEÕES NA ZONA"
         waveBannerTimer = 2.3f
         audio.playWaveStart()
     }
@@ -248,7 +248,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), A
             frontierLevel++
         }
         waveBannerText = "ONDA $wave"
-        waveBannerSubtitle = "FRONTEIRA $frontierLevel · NOVOS DRONES 3D"
+        waveBannerSubtitle = "FRONTEIRA $frontierLevel · ZOMBIES E LEÕES"
         waveBannerTimer = 2.3f
         audio.playWaveStart()
     }
@@ -277,7 +277,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application), A
                     bearingDeg = bearing,
                     relativeAzimuthDeg = 0f,
                     distanceMeters = dist,
-                    type = if (i % 2 == 0) DroneType.BANDIT else DroneType.ASSAULT,
+                    type = when (i % 3) {
+                        0 -> DroneType.ZOMBIE
+                        1 -> DroneType.LION
+                        else -> DroneType.ZOMBIE_RUNNER
+                    },
                     isCharging = false,
                     isAnchor = true, // Shows as outer GPS zone marker on minimap
                     label = "ZONA ${i + 1}",
@@ -331,7 +335,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application), A
                         seedDistantGpsThreats(geoFix.latitude, geoFix.longitude)
                         expandTriggerId++
                         waveBannerText = "NOVA ZONA GPS"
-                        waveBannerSubtitle = "NOVOS DRONES 3D GERADOS À TUA VOLTA"
+                        waveBannerSubtitle = "ZOMBIES E LEÕES GERADOS À TUA VOLTA"
                         waveBannerTimer = 2.4f
                     }
                 }
@@ -382,6 +386,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application), A
                     hasTargetLock = ar.lockedUnitId != null && !isDeployMode && !isMapExpanded,
                     lockedDroneType = ar.lockedUnitType,
                     lockedDistanceMeters = ar.lockedDistanceMeters,
+                    lockedEnemyState = ar.lockedEnemyState,
+                    hasDangerAlert = ar.hasDangerAlert && phase == GamePhase.PLAYING && !isDeployMode && !isMapExpanded,
                     isArTracking = ar.isTracking,
                     isSensor3DMode = ar.isSensor3DMode,
                     hasGlbModel = ar.hasGlbModel,

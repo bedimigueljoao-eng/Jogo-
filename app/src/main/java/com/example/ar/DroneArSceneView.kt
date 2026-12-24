@@ -4,37 +4,18 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -42,40 +23,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.game.DeploySelection
 import com.example.game.DroneType
+import com.example.game.EnemyAiAgent
+import com.example.game.EnemyAiState
 import com.example.game.GamePhase
 import com.example.game.GameUiState
 import com.example.game.OffScreenIndicator
 import com.example.game.RadarBlip
 import com.example.sensor.OrientationTracker
-import com.example.ui.theme.AbyssBlack
-import com.example.ui.theme.DangerRed
 import com.example.ui.theme.DeepNavy
 import com.example.ui.theme.NeonCyan
-import com.example.ui.theme.NeonGreen
-import com.example.ui.theme.TacticalBorder
-import com.example.ui.theme.TacticalPanelStrong
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.WarningAmber
 import com.google.ar.core.Anchor
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.Config
 import com.google.ar.core.Frame
+import com.google.ar.core.Plane
 import com.google.ar.core.Pose
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
-import com.google.ar.core.exceptions.CameraNotAvailableException
-import com.google.ar.core.exceptions.UnavailableApkTooOldException
-import com.google.ar.core.exceptions.UnavailableArcoreNotInstalledException
-import com.google.ar.core.exceptions.UnavailableDeviceNotCompatibleException
-import com.google.ar.core.exceptions.UnavailableSdkTooOldException
 import io.github.sceneview.ar.ARScene
 import io.github.sceneview.ar.arcore.createAnchorOrNull
 import io.github.sceneview.ar.arcore.isValid
@@ -98,19 +67,14 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 private const val TAG = "DroneArSceneView"
+private const val DEFAULT_PLAYER_EYE_HEIGHT_M = 1.35f
 
-private class ActiveArUnit(
-    val id: Long,
-    val type: DroneType,
+private class ActiveSurvivalUnit(
+    val agent: EnemyAiAgent,
     val anchorNode: AnchorNode,
-    val rig: Drone3DRig,
-    var hp: Int,
-    val maxHp: Int,
-    val bobPhase: Float,
-    var rotorAngle: Float = 0f,
-    var shootTimer: Float,
-    var chargeRatio: Float = 0f,
-    var hitFlashTimer: Float = 0f,
+    val anchorWorldX: Float,
+    val anchorWorldZ: Float,
+    val rig: Creature3DRig,
 )
 
 private class ActiveProjectile(
@@ -122,11 +86,10 @@ private class ActiveProjectile(
     val vy: Float,
     val vz: Float,
     var life: Float,
-    val isEnemy: Boolean,
     val targetUnitId: Long? = null,
 )
 
-private class ActiveFragment(
+private class ActiveImpactParticle(
     val node: Node,
     var x: Float,
     var y: Float,
@@ -145,17 +108,19 @@ private class ActiveFragment(
  * so zero Compose recompositions or stale Frame references occur at 60 fps.
  */
 private class ArRuntimeState {
-    val activeUnits = mutableListOf<ActiveArUnit>()
+    val activeUnits = mutableListOf<ActiveSurvivalUnit>()
     val activeAnchors = mutableListOf<AnchorNode>()
     val activeProjectiles = mutableListOf<ActiveProjectile>()
-    val activeFragments = mutableListOf<ActiveFragment>()
+    val activeParticles = mutableListOf<ActiveImpactParticle>()
 
     var nextUnitId: Long = 1L
     var lastFrameNanos: Long = 0L
     var elapsedSec: Float = 0f
+    var lastDetectedFloorY: Float? = null
     var currentLockedId: Long? = null
     var currentLockedType: DroneType? = null
     var currentLockedDist: Float = 0f
+    var currentLockedState: String? = null
     var hasSpawnedInitialWave: Boolean = false
     var loggedFrameError: Boolean = false
 
@@ -179,6 +144,8 @@ data class ArFrameTelemetry(
     val lockedUnitId: Long? = null,
     val lockedUnitType: DroneType? = null,
     val lockedDistanceMeters: Float = 0f,
+    val lockedEnemyState: String? = null,
+    val hasDangerAlert: Boolean = false,
     val activeUnitsCount: Int = 0,
     val activeAnchorsCount: Int = 0,
     val arBlips: List<RadarBlip> = emptyList(),
@@ -200,11 +167,12 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 /**
- * Full-screen Google ARCore + SceneView 3D Augmented Reality combat engine with:
- * - Pre-flight ARCore availability check & install/retry UX (never crashes on unsupported devices
- *   or when the camera is busy during a call)
- * - Remembered stable ARScene callbacks (no per-frame session.configure() thrashing)
- * - All combat actions (fire, expand, reset, tap placement) executed on the live ARCore Frame
+ * Full-screen Google ARCore + SceneView 3D Survival engine with:
+ * - Real ARCore World Tracking Anchors at 2m / 5m / 10m distance tiers
+ * - Tracking-loss freeze & seamless recovery without enemy drift
+ * - Real animated GLB Zombies & realistic 3D Lions via instanced Filament pooling
+ * - Full 7-state enemy AI FSM (IDLE, PATROL, DETECT, CHASE, ATTACK, DAMAGE, DEAD)
+ * - Automatic fallback to CameraX + transparent Filament 3D Sensor AR on non-ARCore devices
  * - Zero drag/pan gestures — only the physical camera moves the view.
  */
 @Composable
@@ -225,8 +193,6 @@ fun DroneArSceneView(
         onArBlockedChanged(false)
     }
 
-    // Pre-flight check: use 6DoF ARCore when available, otherwise automatically launch
-    // live CameraX + transparent Filament PBR 3D Sensor AR so EVERY phone can play immediately!
     LaunchedEffect(Unit) {
         var availability = runCatching {
             ArCoreApk.getInstance().checkAvailability(context)
@@ -321,100 +287,6 @@ fun DroneArSceneView(
 }
 
 @Composable
-private fun ArUnavailableCard(
-    message: String,
-    showInstallButton: Boolean,
-    onInstallClick: () -> Unit,
-    onRetryClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(AbyssBlack)
-            .safeDrawingPadding()
-            .padding(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            color = TacticalPanelStrong,
-            shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(1.5.dp, WarningAmber),
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 420.dp),
-        ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Warning,
-                    contentDescription = null,
-                    tint = WarningAmber,
-                    modifier = Modifier.size(44.dp),
-                )
-                Text(
-                    text = stringResource(R.string.ar_unavailable_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = WarningAmber,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                if (showInstallButton) {
-                    Button(
-                        onClick = onInstallClick,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = NeonGreen,
-                            contentColor = AbyssBlack,
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("ar_install_button"),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.ar_install_button),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                }
-                OutlinedButton(
-                    onClick = onRetryClick,
-                    border = BorderStroke(1.dp, TacticalBorder),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("ar_retry_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = null,
-                        tint = NeonCyan,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.size(8.dp))
-                    Text(
-                        text = stringResource(R.string.ar_retry_button),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextPrimary,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ArCoreActiveScene(
     phase: GamePhase,
     wave: Int,
@@ -439,12 +311,11 @@ private fun ArCoreActiveScene(
     val childNodes = rememberNodes()
 
     val factory = remember(context, engine, modelLoader, materialLoader) {
-        Drone3DFactory(context, engine, materialLoader, modelLoader)
+        Creature3DFactory(context, engine, materialLoader, modelLoader)
     }
 
     val runtime = remember { ArRuntimeState() }
 
-    // Latest snapshot holders read inside remembered callbacks (zero ARScene thrashing!)
     val currentPhase by rememberUpdatedState(phase)
     val currentWave by rememberUpdatedState(wave)
     val currentIsDeployMode by rememberUpdatedState(isDeployMode)
@@ -456,11 +327,10 @@ private fun ArCoreActiveScene(
     val currentCallbacks by rememberUpdatedState(callbacks)
     val currentOnSessionFailure by rememberUpdatedState(onSessionFailure)
 
-    LaunchedEffect(factory.hasGlbModel) {
-        currentCallbacks.onGlbStatus(factory.hasGlbModel)
+    LaunchedEffect(factory.hasAllRealModels) {
+        currentCallbacks.onGlbStatus(factory.hasAllRealModels)
     }
 
-    // Queue commands into plain runtime state so they run on the LIVE valid ARCore Frame
     LaunchedEffect(resetTriggerId) {
         if (resetTriggerId > 0L) runtime.pendingReset = true
     }
@@ -482,6 +352,7 @@ private fun ArCoreActiveScene(
 
     fun clearAllArNodes() {
         for (u in runtime.activeUnits) {
+            factory.releaseRig(u.rig)
             childNodes.remove(u.anchorNode)
             runCatching { u.anchorNode.anchor.detach() }
         }
@@ -495,27 +366,31 @@ private fun ArCoreActiveScene(
             childNodes.remove(p.node)
         }
         runtime.activeProjectiles.clear()
-        for (f in runtime.activeFragments) {
+        for (f in runtime.activeParticles) {
             childNodes.remove(f.node)
         }
-        runtime.activeFragments.clear()
+        runtime.activeParticles.clear()
         runtime.currentLockedId = null
         runtime.currentLockedType = null
         runtime.currentLockedDist = 0f
+        runtime.currentLockedState = null
     }
 
-    fun spawnExplosion3D(wx: Float, wy: Float, wz: Float, type: DroneType) {
-        val accent = factory.materials.accentFor(type)
-        val count = if (type == DroneType.HEAVY || type == DroneType.WARRIOR) 18 else 12
+    fun spawnImpactBurst3D(wx: Float, wy: Float, wz: Float, isLethal: Boolean) {
+        val count = if (isLethal) 16 else 8
         repeat(count) { i ->
-            val node = factory.createFragmentNode(isBright = i % 2 == 0, accent = accent)
+            val node = factory.createImpactParticleNode(
+                isCrimson = i % 3 != 0,
+                isBright = i % 4 == 0,
+            )
             node.position = Position(wx, wy, wz)
             val theta = Random.nextFloat() * 2f * PI.toFloat()
-            val speed = 1.6f + Random.nextFloat() * 3.8f
-            val vy = 0.8f + Random.nextFloat() * 3.4f
+            val speed = if (isLethal) 1.4f + Random.nextFloat() * 2.8f else 0.9f + Random.nextFloat() * 1.9f
+            val vy = if (isLethal) 0.9f + Random.nextFloat() * 2.8f else 0.4f + Random.nextFloat() * 1.6f
+            val life = if (isLethal) 0.65f + Random.nextFloat() * 0.45f else 0.35f + Random.nextFloat() * 0.25f
             childNodes.add(node)
-            runtime.activeFragments.add(
-                ActiveFragment(
+            runtime.activeParticles.add(
+                ActiveImpactParticle(
                     node = node,
                     x = wx,
                     y = wy,
@@ -525,104 +400,161 @@ private fun ArCoreActiveScene(
                     vz = sin(theta) * speed,
                     rx = Random.nextFloat() * 360f,
                     ry = Random.nextFloat() * 360f,
-                    life = 0.85f + Random.nextFloat() * 0.45f,
-                    maxLife = 1.3f,
+                    life = life,
+                    maxLife = life,
                 )
             )
         }
     }
 
-    fun spawnUnitInWorld(
+    fun livingEnemyCount(): Int = runtime.activeUnits.count { it.agent.isAlive }
+
+    fun spawnCreatureInWorld(
         session: Session,
         type: DroneType,
         worldX: Float,
-        worldY: Float,
+        floorY: Float,
         worldZ: Float,
-    ) {
+        playerX: Float,
+        playerZ: Float,
+    ): Boolean {
+        if (livingEnemyCount() >= EnemyAiAgent.MAX_ACTIVE_ENEMIES) return false
+
+        // Ensure minimum safe clearance from the player so enemies never spawn inside the camera
+        var sx = worldX
+        var sz = worldZ
+        val dx = sx - playerX
+        val dz = sz - playerZ
+        val dist = sqrt(dx * dx + dz * dz)
+        if (dist < EnemyAiAgent.SPAWN_DIST_SHORT_M) {
+            val len = dist.coerceAtLeast(0.01f)
+            sx = playerX + (dx / len) * EnemyAiAgent.SPAWN_DIST_SHORT_M
+            sz = playerZ + (dz / len) * EnemyAiAgent.SPAWN_DIST_SHORT_M
+        }
+
+        val rig = factory.acquireRig(type) ?: return false
         val anchor: Anchor = runCatching {
-            session.createAnchor(Pose.makeTranslation(worldX, worldY, worldZ))
-        }.getOrNull() ?: return
+            session.createAnchor(Pose.makeTranslation(sx, floorY, sz))
+        }.onFailure {
+            factory.releaseRig(rig)
+        }.getOrNull() ?: run {
+            factory.releaseRig(rig)
+            return false
+        }
+
+        val yawToPlayer = Math.toDegrees(
+            atan2((playerX - sx).toDouble(), (playerZ - sz).toDouble())
+        ).toFloat()
+
+        val agent = EnemyAiAgent(
+            id = runtime.nextUnitId++,
+            type = type,
+            worldX = sx,
+            floorY = floorY,
+            worldZ = sz,
+            facingYawDeg = yawToPlayer,
+            initialState = if (dist < 4.5f) EnemyAiState.PATROL else EnemyAiState.IDLE,
+        )
+
+        rig.rootNode.position = Position(0f, 0f, 0f)
+        rig.rootNode.rotation = Rotation(0f, yawToPlayer, 0f)
 
         val anchorNode = AnchorNode(engine = engine, anchor = anchor)
-        val rig = factory.createUnitRig(type)
         anchorNode.addChildNode(rig.rootNode)
         childNodes.add(anchorNode)
 
         runtime.activeUnits.add(
-            ActiveArUnit(
-                id = runtime.nextUnitId++,
-                type = type,
+            ActiveSurvivalUnit(
+                agent = agent,
                 anchorNode = anchorNode,
+                anchorWorldX = sx,
+                anchorWorldZ = sz,
                 rig = rig,
-                hp = type.maxHp,
-                maxHp = type.maxHp,
-                bobPhase = Random.nextFloat() * 6.28f,
-                shootTimer = type.shootCooldownSec * (0.75f + Random.nextFloat() * 0.55f),
             )
         )
+        return true
     }
 
-    fun spawnWaveSquad(session: Session, camPose: Pose, count: Int, waveNum: Int) {
+    fun resolveRealFloorY(frame: Frame, camY: Float): Float {
+        // Prefer real detected horizontal floor plane below camera height
+        val floorPlane = runCatching {
+            frame.getUpdatedTrackables(Plane::class.java)
+                .filter {
+                    it.trackingState == TrackingState.TRACKING &&
+                        it.type == Plane.Type.HORIZONTAL_UPWARD_FACING &&
+                        it.centerPose.ty() < camY - 0.55f
+                }
+                .minByOrNull { abs(it.centerPose.ty() - (camY - DEFAULT_PLAYER_EYE_HEIGHT_M)) }
+        }.getOrNull()
+
+        if (floorPlane != null) {
+            runtime.lastDetectedFloorY = floorPlane.centerPose.ty()
+            return floorPlane.centerPose.ty()
+        }
+        return runtime.lastDetectedFloorY ?: (camY - DEFAULT_PLAYER_EYE_HEIGHT_M)
+    }
+
+    fun spawnWaveSquad(session: Session, frame: Frame, camPose: Pose, count: Int, waveNum: Int) {
         val camX = camPose.tx()
         val camY = camPose.ty()
         val camZ = camPose.tz()
+        val floorY = resolveRealFloorY(frame, camY)
+
         val forward = camPose.zAxis // ARCore camera forward is -Z
         val fwdX = -forward[0]
         val fwdZ = -forward[2]
         val baseYawRad = atan2(fwdX.toDouble(), fwdZ.toDouble()).toFloat()
 
-        repeat(count) { idx ->
-            val type = when {
-                waveNum == 1 && idx == 0 -> DroneType.SCOUT
-                waveNum == 1 && idx == 1 -> DroneType.BANDIT
-                waveNum == 1 && idx == count - 1 -> DroneType.WARRIOR
-                else -> listOf(
-                    DroneType.SCOUT,
-                    DroneType.ASSAULT,
-                    DroneType.HEAVY,
-                    DroneType.BANDIT,
-                    DroneType.WARRIOR,
-                ).random()
+        val roomLeft = (EnemyAiAgent.MAX_ACTIVE_ENEMIES - livingEnemyCount()).coerceAtLeast(0)
+        val toSpawn = count.coerceAtMost(roomLeft)
+
+        val usedAnglesDeg = mutableListOf<Float>()
+        repeat(toSpawn) { idx ->
+            val type = EnemyAiAgent.chooseEnemyType(waveNum, idx)
+            val distMeters = EnemyAiAgent.spawnTierDistanceMeters(idx)
+
+            // Spread enemies around the player (first 2 visible in front so player spots them right away)
+            var angleRad = when (idx) {
+                0 -> baseYawRad - 0.22f // ~2m front-left
+                1 -> baseYawRad + 0.30f // ~5m front-right
+                else -> baseYawRad + (Random.nextFloat() * 2f * PI.toFloat() - PI.toFloat())
             }
 
-            val spreadRad = if (idx < 2) {
-                if (idx == 0) -0.25f else 0.28f
-            } else {
-                Random.nextFloat() * 2f * PI.toFloat() - PI.toFloat()
+            // Avoid stacking multiple creatures at the same angular line
+            repeat(6) {
+                val deg = Math.toDegrees(angleRad.toDouble()).toFloat()
+                if (usedAnglesDeg.any { EnemyAiAgent.angleSeparationDeg(it, deg) < 32f }) {
+                    angleRad += 0.65f
+                }
             }
-            val angle = baseYawRad + spreadRad
-            val distMeters = 2.4f + Random.nextFloat() * 5.2f // 2.4m .. 7.6m
-            val heightY = camY + if (type.isGroundUnit) {
-                -0.25f + Random.nextFloat() * 0.35f
-            } else {
-                0.05f + Random.nextFloat() * 0.85f
-            }
+            usedAnglesDeg.add(Math.toDegrees(angleRad.toDouble()).toFloat())
 
-            spawnUnitInWorld(
+            spawnCreatureInWorld(
                 session = session,
                 type = type,
-                worldX = camX + sin(angle) * distMeters,
-                worldY = heightY,
-                worldZ = camZ + cos(angle) * distMeters,
+                worldX = camX + sin(angleRad) * distMeters,
+                floorY = floorY,
+                worldZ = camZ + cos(angleRad) * distMeters,
+                playerX = camX,
+                playerZ = camZ,
             )
         }
     }
 
-    fun launchProjectile3D(
+    fun launchTracerBolt3D(
         sx: Float,
         sy: Float,
         sz: Float,
         tx: Float,
         ty: Float,
         tz: Float,
-        isEnemy: Boolean,
         targetUnitId: Long? = null,
     ) {
         val dx = tx - sx
         val dy = ty - sy
         val dz = tz - sz
         val len = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.01f)
-        val speed = if (isEnemy) 7.5f else 18.0f
+        val speed = 22.0f
         val dirX = dx / len
         val dirY = dy / len
         val dirZ = dz / len
@@ -632,11 +564,11 @@ private fun ArCoreActiveScene(
             atan2(dirY.toDouble(), sqrt(dirX * dirX + dirZ * dirZ).toDouble())
         ).toFloat()
 
-        val node = factory.createLaserBoltNode(isEnemy).apply {
+        val node = factory.createTracerBoltNode().apply {
             position = Position(sx, sy, sz)
             rotation = Rotation(x = pitchDeg, y = yawDeg, z = 0f)
         }
-        val travelLife = (len / speed).coerceIn(0.08f, 1.4f)
+        val travelLife = (len / speed).coerceIn(0.06f, 0.9f)
         childNodes.add(node)
         runtime.activeProjectiles.add(
             ActiveProjectile(
@@ -648,7 +580,6 @@ private fun ArCoreActiveScene(
                 vy = dirY * speed,
                 vz = dirZ * speed,
                 life = travelLife,
-                isEnemy = isEnemy,
                 targetUnitId = targetUnitId,
             )
         )
@@ -662,13 +593,17 @@ private fun ArCoreActiveScene(
         }.getOrNull()
 
         val camPose = frame.camera.pose
+        val camX = camPose.tx()
+        val camY = camPose.ty()
+        val camZ = camPose.tz()
         val forward = camPose.zAxis
-        val fallbackX = camPose.tx() - forward[0] * 3.4f
-        val fallbackY = camPose.ty() + if (currentDeploySelection == DeploySelection.DRONE) 0.35f else -0.15f
-        val fallbackZ = camPose.tz() - forward[2] * 3.4f
+        val floorY = resolveRealFloorY(frame, camY)
+
+        val fallbackX = camX - forward[0] * 3.5f
+        val fallbackZ = camZ - forward[2] * 3.5f
 
         val finalAnchor = hitAnchor ?: runCatching {
-            session.createAnchor(Pose.makeTranslation(fallbackX, fallbackY, fallbackZ))
+            session.createAnchor(Pose.makeTranslation(fallbackX, floorY, fallbackZ))
         }.getOrNull() ?: return
 
         if (currentDeploySelection == DeploySelection.PORTAL) {
@@ -684,19 +619,21 @@ private fun ArCoreActiveScene(
             runtime.activeAnchors.add(portalNode)
         } else {
             val type = when (currentDeploySelection) {
-                DeploySelection.DRONE -> listOf(DroneType.SCOUT, DroneType.ASSAULT, DroneType.HEAVY).random()
-                DeploySelection.BANDIT -> DroneType.BANDIT
-                DeploySelection.WARRIOR -> DroneType.WARRIOR
-                else -> DroneType.SCOUT
+                DeploySelection.DRONE -> DroneType.ZOMBIE
+                DeploySelection.BANDIT -> DroneType.LION
+                DeploySelection.WARRIOR -> DroneType.ZOMBIE_BRUTE
+                else -> DroneType.ZOMBIE
             }
             val p = finalAnchor.pose
             runCatching { finalAnchor.detach() }
-            spawnUnitInWorld(
+            spawnCreatureInWorld(
                 session = session,
                 type = type,
                 worldX = p.tx(),
-                worldY = p.ty() + if (type.isGroundUnit) 0.45f else 0.75f,
+                floorY = p.ty().coerceAtMost(camY - 0.6f),
                 worldZ = p.tz(),
+                playerX = camX,
+                playerZ = camZ,
             )
         }
     }
@@ -745,7 +682,6 @@ private fun ArCoreActiveScene(
                 runtime.lastFrameNanos = nowNanos
                 runtime.elapsedSec += dt
 
-                // Consume reset first before reading poses/units
                 if (runtime.pendingReset) {
                     runtime.pendingReset = false
                     clearAllArNodes()
@@ -767,24 +703,25 @@ private fun ArCoreActiveScene(
                 val deployNow = currentIsDeployMode
                 val mapNow = currentIsMapExpanded
 
-                // Spawn initial wave on live tracking
+                // Spawn initial wave on live tracking at 2m / 5m / 10m rings
                 if (isTracking && phaseNow == GamePhase.PLAYING && !runtime.hasSpawnedInitialWave) {
                     runtime.hasSpawnedInitialWave = true
-                    spawnWaveSquad(session, camPose, count = (4 + waveNow).coerceAtMost(8), waveNum = waveNow)
+                    val count = (3 + waveNow).coerceAtMost(EnemyAiAgent.MAX_ACTIVE_ENEMIES)
+                    spawnWaveSquad(session, frame, camPose, count = count, waveNum = waveNow)
                 }
 
-                // Consume queued frontier expansions on live frame
+                // Consume queued frontier expansions
                 if (runtime.pendingExpandCount > 0) {
                     val expandCalls = runtime.pendingExpandCount
                     runtime.pendingExpandCount = 0
                     if (isTracking && phaseNow == GamePhase.PLAYING) {
                         repeat(expandCalls.coerceAtMost(2)) {
-                            spawnWaveSquad(session, camPose, count = 4, waveNum = waveNow)
+                            spawnWaveSquad(session, frame, camPose, count = 3, waveNum = waveNow)
                         }
                     }
                 }
 
-                // Consume queued tap placement on live frame
+                // Consume queued tap placement
                 val tap = runtime.pendingPlaceTap
                 if (tap != null) {
                     runtime.pendingPlaceTap = null
@@ -793,37 +730,32 @@ private fun ArCoreActiveScene(
                     }
                 }
 
-                // Consume queued player laser shots on live frame
+                // Consume queued player shots on live frame
                 if (runtime.pendingFireCount > 0) {
                     val shots = runtime.pendingFireCount
                     runtime.pendingFireCount = 0
-                    if (phaseNow == GamePhase.PLAYING) {
-                        val startX = camX + fwdX * 0.3f
-                        val startY = camY - 0.16f + fwdY * 0.3f
-                        val startZ = camZ + fwdZ * 0.3f
-                        val target = runtime.activeUnits.firstOrNull { it.id == runtime.currentLockedId }
+                    if (phaseNow == GamePhase.PLAYING && isTracking) {
+                        val startX = camX + fwdX * 0.28f
+                        val startY = camY - 0.16f + fwdY * 0.28f
+                        val startZ = camZ + fwdZ * 0.28f
+                        val target = runtime.activeUnits.firstOrNull {
+                            it.agent.id == runtime.currentLockedId && it.agent.isAlive
+                        }
                         repeat(shots.coerceAtMost(3)) {
                             if (target != null) {
-                                val tp = target.anchorNode.worldPosition
-                                launchProjectile3D(
-                                    sx = startX,
-                                    sy = startY,
-                                    sz = startZ,
-                                    tx = tp.x,
-                                    ty = tp.y,
-                                    tz = tp.z,
-                                    isEnemy = false,
-                                    targetUnitId = target.id,
-                                )
+                                val ap = target.anchorNode.worldPosition
+                                val tx = ap.x + (target.agent.worldX - target.anchorWorldX)
+                                val ty = ap.y + target.rig.hitCenterHeightMeters
+                                val tz = ap.z + (target.agent.worldZ - target.anchorWorldZ)
+                                launchTracerBolt3D(startX, startY, startZ, tx, ty, tz, target.agent.id)
                             } else {
-                                launchProjectile3D(
+                                launchTracerBolt3D(
                                     sx = startX,
                                     sy = startY,
                                     sz = startZ,
-                                    tx = camX + fwdX * 10f,
-                                    ty = camY + fwdY * 10f,
-                                    tz = camZ + fwdZ * 10f,
-                                    isEnemy = false,
+                                    tx = camX + fwdX * 12f,
+                                    ty = camY + fwdY * 12f,
+                                    tz = camZ + fwdZ * 12f,
                                     targetUnitId = null,
                                 )
                             }
@@ -831,9 +763,10 @@ private fun ArCoreActiveScene(
                     }
                 }
 
-                // 1. Animate 3D units & perform center-camera 3D ray-vs-sphere lock-on
-                var bestLockUnit: ActiveArUnit? = null
+                // 1. Update Enemy AI FSM, world-anchored positions, animations & center raycast lock-on
+                var bestLockUnit: ActiveSurvivalUnit? = null
                 var bestLockDist = Float.MAX_VALUE
+                var hasDangerAlert = false
                 val blips = mutableListOf<RadarBlip>()
                 val offScreen = mutableListOf<OffScreenIndicator>()
 
@@ -844,66 +777,60 @@ private fun ArCoreActiveScene(
                 val hRightZ = hFwdX
                 val camPitchDeg = Math.toDegrees(atan2(fwdY.toDouble(), horizFwdLen.toDouble())).toFloat()
 
-                for (u in runtime.activeUnits) {
-                    u.rotorAngle = (u.rotorAngle + dt * (if (u.type == DroneType.SCOUT) 1400f else 980f)) % 360f
-                    for (rNode in u.rig.rotorNodes) {
-                        rNode.rotation = Rotation(x = 0f, y = u.rotorAngle, z = 0f)
-                    }
+                val allowCombat = phaseNow == GamePhase.PLAYING && !deployNow && !mapNow
+                val unitIter = runtime.activeUnits.listIterator()
+                while (unitIter.hasNext()) {
+                    val u = unitIter.next()
+                    val agent = u.agent
 
-                    val bobY = sin(runtime.elapsedSec * 2.4f + u.bobPhase) * 0.14f
-                    val bankZ = sin(runtime.elapsedSec * 1.8f + u.bobPhase) * 7f
-                    u.rig.rootNode.position = Position(0f, bobY, 0f)
-
-                    val wp = u.anchorNode.worldPosition
-                    val yawToPlayer = Math.toDegrees(
-                        atan2((camX - wp.x).toDouble(), (camZ - wp.z).toDouble())
-                    ).toFloat()
-                    u.rig.rootNode.rotation = Rotation(x = 0f, y = yawToPlayer, z = bankZ)
-
-                    val dx = wp.x - camX
-                    val dy = (wp.y + bobY) - camY
-                    val dz = wp.z - camZ
-                    val distMeters = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.1f)
-
-                    if (u.hitFlashTimer > 0f) {
-                        u.hitFlashTimer = (u.hitFlashTimer - dt).coerceAtLeast(0f)
-                        u.rig.eyeSphereNode?.materialInstance = factory.materials.sparkWhite
-                    } else if (u.chargeRatio > 0.35f) {
-                        u.rig.eyeSphereNode?.materialInstance = factory.materials.alertRed
-                    } else {
-                        u.rig.eyeSphereNode?.materialInstance = u.rig.baseEyeMaterial
-                    }
-
-                    if (phaseNow == GamePhase.PLAYING && !deployNow && !mapNow && u.type.canShoot) {
-                        u.shootTimer -= dt
-                        u.chargeRatio = if (u.shootTimer <= 1.25f) {
-                            ((1.25f - u.shootTimer) / 1.25f).coerceIn(0f, 1f)
-                        } else 0f
-                        if (u.shootTimer <= 0f) {
-                            u.shootTimer = u.type.shootCooldownSec
-                            u.chargeRatio = 0f
-                            launchProjectile3D(
-                                sx = wp.x,
-                                sy = wp.y + bobY,
-                                sz = wp.z,
-                                tx = camX,
-                                ty = camY - 0.1f,
-                                tz = camZ,
-                                isEnemy = true,
-                            )
-                            currentCallbacks.onEnemyShotPlayer(u.type.damage)
+                    // Freeze AI simulation while ARCore loses tracking so world positions never drift
+                    if (isTracking) {
+                        val tickRes = agent.tick(
+                            dt = dt,
+                            playerX = camX,
+                            playerZ = camZ,
+                            allowCombatAttacks = allowCombat,
+                        )
+                        if (tickRes.didAttackPlayer && allowCombat) {
+                            currentCallbacks.onEnemyShotPlayer(tickRes.attackDamage)
+                        }
+                        if (tickRes.isReadyToDespawn) {
+                            factory.releaseRig(u.rig)
+                            childNodes.remove(u.anchorNode)
+                            runCatching { u.anchorNode.anchor.detach() }
+                            unitIter.remove()
+                            continue
                         }
                     }
 
-                    val projDot = dx * fwdX + dy * fwdY + dz * fwdZ
-                    val colliderRadius = when (u.type) {
-                        DroneType.SCOUT -> 0.44f
-                        DroneType.ASSAULT -> 0.52f
-                        DroneType.HEAVY -> 0.68f
-                        DroneType.BANDIT -> 0.56f
-                        DroneType.WARRIOR -> 0.64f
+                    // Keep enemy anchored to its real ARCore floor anchor + local AI displacement
+                    val localX = agent.worldX - u.anchorWorldX
+                    val localZ = agent.worldZ - u.anchorWorldZ
+                    u.rig.rootNode.position = Position(localX, 0f, localZ)
+                    u.rig.rootNode.rotation = Rotation(0f, agent.facingYawDeg, 0f)
+
+                    factory.applyRigAnimation(u.rig, agent, runtime.elapsedSec)
+
+                    if (!agent.isAlive) continue
+
+                    val ap = u.anchorNode.worldPosition
+                    val wx = ap.x + localX
+                    val wy = ap.y + u.rig.hitCenterHeightMeters
+                    val wz = ap.z + localZ
+
+                    val dx = wx - camX
+                    val dy = wy - camY
+                    val dz = wz - camZ
+                    val distMeters = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.1f)
+
+                    if (agent.state == EnemyAiState.ATTACK || (agent.state == EnemyAiState.CHASE && distMeters < 3.6f)) {
+                        hasDangerAlert = true
                     }
-                    if (projDot > 0.2f) {
+
+                    // Center-camera 3D raycast sphere hit detection
+                    val projDot = dx * fwdX + dy * fwdY + dz * fwdZ
+                    val colliderRadius = u.rig.hitRadiusMeters + 0.14f
+                    if (projDot > 0.25f) {
                         val perpDistSq = (dx * dx + dy * dy + dz * dz) - (projDot * projDot)
                         if (perpDistSq <= colliderRadius * colliderRadius && distMeters < bestLockDist) {
                             bestLockDist = distMeters
@@ -911,28 +838,27 @@ private fun ArCoreActiveScene(
                         }
                     }
 
-                    // Positive relative azimuth = target is to the right / clockwise
                     val fwdDot = dx * hFwdX + dz * hFwdZ
                     val rightDot = dx * hRightX + dz * hRightZ
                     val relAzDeg = OrientationTracker.normalizeAngleSigned(
                         Math.toDegrees(atan2(rightDot.toDouble(), fwdDot.toDouble())).toFloat()
                     )
                     val horizDist = sqrt(dx * dx + dz * dz).coerceAtLeast(0.01f)
-                    val dronePitchDeg = Math.toDegrees(atan2(dy.toDouble(), horizDist.toDouble())).toFloat()
-                    val relPitchDeg = dronePitchDeg - camPitchDeg
+                    val enemyPitchDeg = Math.toDegrees(atan2(dy.toDouble(), horizDist.toDouble())).toFloat()
+                    val relPitchDeg = enemyPitchDeg - camPitchDeg
 
                     blips.add(
                         RadarBlip(
-                            id = u.id,
+                            id = agent.id,
                             latitude = currentLat,
                             longitude = currentLon,
                             bearingDeg = OrientationTracker.normalizeAzimuth360(currentAzimuth + relAzDeg),
                             relativeAzimuthDeg = relAzDeg,
                             distanceMeters = distMeters,
-                            type = u.type,
-                            isCharging = u.chargeRatio > 0.35f,
+                            type = agent.type,
+                            isCharging = agent.isThreatening,
                             isAnchor = false,
-                            label = u.type.name,
+                            label = agent.type.displayNamePt,
                         )
                     )
 
@@ -942,18 +868,19 @@ private fun ArCoreActiveScene(
                                 deltaAzimuthDeg = relAzDeg,
                                 deltaPitchDeg = relPitchDeg,
                                 distanceMeters = distMeters,
-                                type = u.type,
-                                isCharging = u.chargeRatio > 0.35f,
+                                type = agent.type,
+                                isCharging = agent.isThreatening,
                             )
                         )
                     }
                 }
 
-                runtime.currentLockedId = bestLockUnit?.id
-                runtime.currentLockedType = bestLockUnit?.type
+                runtime.currentLockedId = bestLockUnit?.agent?.id
+                runtime.currentLockedType = bestLockUnit?.agent?.type
                 runtime.currentLockedDist = bestLockUnit?.let { bestLockDist } ?: 0f
+                runtime.currentLockedState = bestLockUnit?.agent?.state?.displayPt
 
-                // 2. Advance traveling 3D laser bolts & resolve impacts
+                // 2. Advance 3D tracer bolts & resolve impacts
                 val projIter = runtime.activeProjectiles.listIterator()
                 while (projIter.hasNext()) {
                     val p = projIter.next()
@@ -966,44 +893,39 @@ private fun ArCoreActiveScene(
                     if (p.life <= 0f) {
                         childNodes.remove(p.node)
                         projIter.remove()
-                        if (!p.isEnemy && p.targetUnitId != null) {
-                            val hitUnit = runtime.activeUnits.firstOrNull { it.id == p.targetUnitId }
+                        if (p.targetUnitId != null) {
+                            val hitUnit = runtime.activeUnits.firstOrNull {
+                                it.agent.id == p.targetUnitId && it.agent.isAlive
+                            }
                             if (hitUnit != null) {
-                                hitUnit.hp -= 1
-                                hitUnit.hitFlashTimer = 0.14f
-                                if (hitUnit.hp <= 0) {
-                                    val wp = hitUnit.anchorNode.worldPosition
-                                    spawnExplosion3D(wp.x, wp.y, wp.z, hitUnit.type)
-                                    childNodes.remove(hitUnit.anchorNode)
-                                    runCatching { hitUnit.anchorNode.anchor.detach() }
-                                    runtime.activeUnits.remove(hitUnit)
-                                    currentCallbacks.onUnitHit(hitUnit.id, hitUnit.type, destroyed = true)
-                                    if (runtime.activeUnits.isEmpty()) {
-                                        runtime.hasSpawnedInitialWave = false
-                                        currentCallbacks.onZoneCleared()
-                                    }
-                                } else {
-                                    currentCallbacks.onUnitHit(hitUnit.id, hitUnit.type, destroyed = false)
+                                val killed = hitUnit.agent.applyDamage(1, camX, camZ)
+                                spawnImpactBurst3D(p.x, p.y, p.z, isLethal = killed)
+                                currentCallbacks.onUnitHit(hitUnit.agent.id, hitUnit.agent.type, destroyed = killed)
+                                if (killed && livingEnemyCount() == 0) {
+                                    runtime.hasSpawnedInitialWave = false
+                                    currentCallbacks.onZoneCleared()
                                 }
                             }
+                        } else {
+                            spawnImpactBurst3D(p.x, p.y, p.z, isLethal = false)
                         }
                     }
                 }
 
-                // 3. Animate physical 3D explosion debris fragments
-                val fragIter = runtime.activeFragments.listIterator()
-                while (fragIter.hasNext()) {
-                    val f = fragIter.next()
-                    f.vy -= 6.5f * dt
+                // 3. Animate impact particles
+                val partIter = runtime.activeParticles.listIterator()
+                while (partIter.hasNext()) {
+                    val f = partIter.next()
+                    f.vy -= 7.2f * dt
                     f.x += f.vx * dt
                     f.y += f.vy * dt
                     f.z += f.vz * dt
-                    f.rx += 280f * dt
-                    f.ry += 220f * dt
+                    f.rx += 240f * dt
+                    f.ry += 190f * dt
                     f.life -= dt
                     if (f.life <= 0f) {
                         childNodes.remove(f.node)
-                        fragIter.remove()
+                        partIter.remove()
                     } else {
                         val scaleF = (f.life / f.maxLife).coerceIn(0.05f, 1f)
                         f.node.position = Position(f.x, f.y, f.z)
@@ -1015,11 +937,14 @@ private fun ArCoreActiveScene(
                 currentCallbacks.onTelemetry(
                     ArFrameTelemetry(
                         isTracking = isTracking,
-                        hasGlbModel = factory.hasGlbModel,
+                        isSensor3DMode = false,
+                        hasGlbModel = factory.hasAllRealModels,
                         lockedUnitId = runtime.currentLockedId,
                         lockedUnitType = runtime.currentLockedType,
                         lockedDistanceMeters = runtime.currentLockedDist,
-                        activeUnitsCount = runtime.activeUnits.size,
+                        lockedEnemyState = runtime.currentLockedState,
+                        hasDangerAlert = hasDangerAlert,
+                        activeUnitsCount = livingEnemyCount(),
                         activeAnchorsCount = runtime.activeAnchors.size,
                         arBlips = blips,
                         offScreenIndicators = offScreen,

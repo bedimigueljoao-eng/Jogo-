@@ -3,7 +3,7 @@
 
     <!-- Permissões de Câmara e Localização GPS -->
     <string name="camera_permission_title">CÂMARA E GPS</string>
-    <string name="camera_permission_message">Drone Hunter AR usa a câmara traseira, a bússola do telemóvel e o GPS para posicionar drones e bandidos em coordenadas reais à tua volta.</string>
+    <string name="camera_permission_message">Drone Hunter AR usa a câmara traseira, a bússola do telemóvel e o GPS para posicionar zombies e leões 3D no espaço real à tua volta.</string>
     <string name="camera_permission_denied_message">Permissão de câmara recusada. Concede acesso para ativar a mira real e o mapa GPS à tua volta.</string>
     <string name="camera_permission_grant_button">PERMITIR ACESSO</string>
     <string name="camera_permission_retry_button">PEDIR NOVAMENTE</string>
@@ -60,20 +60,20 @@
     <string name="game_over_subtitle">ESCUDO COMPROMETIDO</string>
     <string name="final_score_label">PONTUAÇÃO FINAL</string>
     <string name="wave_reached_label">ONDA ALCANÇADA</string>
-    <string name="drones_destroyed_label">DRONES ABATIDOS</string>
+    <string name="drones_destroyed_label">INIMIGOS ABATIDOS</string>
     <string name="new_record_badge">NOVO RECORDE</string>
     <string name="play_again_button">JOGAR NOVAMENTE</string>
     <string name="menu_button">MENU</string>
 
-    <!-- Legenda de Drones e Guerreiros -->
-    <string name="drone_scout_name">SCOUT</string>
-    <string name="drone_scout_info">100 PTS · 1 TIRO</string>
-    <string name="drone_assault_name">ASSAULT</string>
-    <string name="drone_assault_info">200 PTS · LASER</string>
-    <string name="drone_heavy_name">HEAVY</string>
-    <string name="drone_heavy_info">350 PTS · 3 TIROS</string>
-    <string name="unit_bandit_name">BANDIDO</string>
-    <string name="unit_bandit_info">250 PTS · RIFLE</string>
+    <!-- Legenda de Zombies e Leões -->
+    <string name="drone_scout_name">ZOMBIE</string>
+    <string name="drone_scout_info">150 PTS · 3 TIROS</string>
+    <string name="drone_assault_name">CORREDOR</string>
+    <string name="drone_assault_info">220 PTS · RÁPIDO</string>
+    <string name="drone_heavy_name">BRUTAMONTES</string>
+    <string name="drone_heavy_info">380 PTS · 6 TIROS</string>
+    <string name="unit_bandit_name">LEÃO</string>
+    <string name="unit_bandit_info">450 PTS · ATAQUE FEROZ</string>
     <string name="unit_warrior_name">GUERREIRO</string>
     <string name="unit_warrior_info">400 PTS · 3 TIROS</string>
 
@@ -82,15 +82,15 @@
     <string name="hud_deploy_done">JOGAR</string>
     <string name="hud_deploy_hint">TOCA NO TEU ESPAÇO PARA POSICIONAR</string>
     <string name="hud_deploy_portal">PORTAL</string>
-    <string name="hud_deploy_drone">DRONE</string>
-    <string name="hud_deploy_bandit">BANDIDO</string>
-    <string name="hud_deploy_warrior">GUERREIRO</string>
+    <string name="hud_deploy_drone">ZOMBIE</string>
+    <string name="hud_deploy_bandit">LEÃO</string>
+    <string name="hud_deploy_warrior">BRUTAMONTES</string>
     <string name="hud_frontier_badge">FRONTEIRA %1$d</string>
     <string name="hud_anchors_count">BASES: %1$d</string>
     <string name="frontier_expanded_title">FRONTEIRA EXPANDIDA</string>
-    <string name="frontier_expanded_subtitle">MAIS DRONES E GUERREIROS NO TEU ESPAÇO</string>
+    <string name="frontier_expanded_subtitle">MAIS ZOMBIES E LEÕES NO TEU ESPAÇO</string>
     <string name="expand_frontier_button">EXPANDIR</string>
-    <string name="hud_deploy_desc">Posicionar drones e bandidos no ambiente</string>
+    <string name="hud_deploy_desc">Posicionar zombies e leões no ambiente</string>
     <string name="hud_expand_desc">Expandir fronteira de combate</string>
     <string name="hud_clear_room_hint">ARCORE 6DoF ATIVO</string>
     <string name="ar_tracking_ready">AR 6DoF ATIVO</string>
@@ -103,12 +103,12 @@
     <string name="ar_install_button">INSTALAR / ATUALIZAR ARCORE</string>
     <string name="ar_retry_button">TENTAR NOVAMENTE</string>
     <string name="ar_camera_busy_message">Não foi possível abrir a câmara para ARCore (pode estar a ser usada por outra app ou chamada).</string>
-    <string name="ar_locked_distance">ALVO %.1fm · DISPARA!</string>
-    <string name="ar_glb_loaded">MODELO 3D: drone.glb</string>
-    <string name="ar_procedural_loaded">MODELO 3D: PBR</string>
-    <string name="ar_spawn_distance_hint">3D: 2–8m · GPS: 15–80m</string>
+    <string name="ar_locked_distance">%1$s · %2$.1fm · %3$s</string>
+    <string name="ar_glb_loaded">MODELOS 3D: zombie.glb + lion.glb</string>
+    <string name="ar_procedural_loaded">A CARREGAR MODELOS 3D...</string>
+    <string name="ar_spawn_distance_hint">3D: 2m / 5m / 10m · GPS: 15–80m</string>
 
     <!-- Descrições de acessibilidade -->
-    <string name="radar_content_desc">Mapa tático GPS indicando drones 3D próximos e inimigos distantes</string>
+    <string name="radar_content_desc">Mapa tático GPS indicando zombies e leões 3D próximos e ameaças distantes</string>
     <string name="crosshair_content_desc">Mira central tática 3D</string>
 </resources>

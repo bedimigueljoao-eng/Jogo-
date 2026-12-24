@@ -1,0 +1,13 @@
+Drone Hunter AR — 3D Model Attributions
+=======================================
+
+1. zombie.glb ("Zombie Walk Test")
+   Author: OSCAR CREATIVO
+   Source: https://sketchfab.com/3d-models/zombie-walk-test-165fd9342c364216bfdd8c2f1102223c
+   License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+   https://creativecommons.org/licenses/by/4.0/
+
+2. lion.glb ("African Lion")
+   Source: https://mint.gg/free-3d-models/african-lion
+   License: CC0 1.0 Universal (Public Domain Dedication)
+   https://creativecommons.org/publicdomain/zero/1.0/

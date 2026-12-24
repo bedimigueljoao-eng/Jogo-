@@ -85,6 +85,67 @@ enum class DroneType(
         visualScale = 1.28f,
         isGroundUnit = true,
     ),
+    ZOMBIE(
+        maxHp = 3,
+        points = 150,
+        orbitMetersPerSec = 1.15f,
+        approachMetersPerSec = 1.15f,
+        hitRadiusMultiplier = 1.25f,
+        canShoot = true,
+        shootCooldownSec = 1.7f,
+        damage = 12,
+        visualScale = 1.0f,
+        isGroundUnit = true,
+    ),
+    ZOMBIE_RUNNER(
+        maxHp = 2,
+        points = 220,
+        orbitMetersPerSec = 1.75f,
+        approachMetersPerSec = 1.75f,
+        hitRadiusMultiplier = 1.20f,
+        canShoot = true,
+        shootCooldownSec = 1.35f,
+        damage = 14,
+        visualScale = 0.94f,
+        isGroundUnit = true,
+    ),
+    ZOMBIE_BRUTE(
+        maxHp = 6,
+        points = 380,
+        orbitMetersPerSec = 0.85f,
+        approachMetersPerSec = 0.85f,
+        hitRadiusMultiplier = 1.35f,
+        canShoot = true,
+        shootCooldownSec = 2.1f,
+        damage = 22,
+        visualScale = 1.18f,
+        isGroundUnit = true,
+    ),
+    LION(
+        maxHp = 4,
+        points = 450,
+        orbitMetersPerSec = 2.35f,
+        approachMetersPerSec = 2.35f,
+        hitRadiusMultiplier = 1.32f,
+        canShoot = true,
+        shootCooldownSec = 1.55f,
+        damage = 24,
+        visualScale = 1.05f,
+        isGroundUnit = true,
+    );
+
+    val displayNamePt: String
+        get() = when (this) {
+            ZOMBIE -> "ZOMBIE"
+            ZOMBIE_RUNNER -> "CORREDOR"
+            ZOMBIE_BRUTE -> "BRUTAMONTES"
+            LION -> "LEÃO"
+            SCOUT -> "SCOUT"
+            ASSAULT -> "ASSAULT"
+            HEAVY -> "HEAVY"
+            BANDIT -> "BANDIDO"
+            WARRIOR -> "GUERREIRO"
+        }
 }
 
 @Immutable
@@ -217,6 +278,8 @@ data class GameUiState(
     val hasTargetLock: Boolean = false,
     val lockedDroneType: DroneType? = null,
     val lockedDistanceMeters: Float = 0f,
+    val lockedEnemyState: String? = null,
+    val hasDangerAlert: Boolean = false,
     val isArTracking: Boolean = false,
     val isSensor3DMode: Boolean = false,
     val hasGlbModel: Boolean = false,

@@ -22,6 +22,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.game.DeploySelection
 import com.example.game.DroneType
+import com.example.game.EnemyAiAgent
+import com.example.game.EnemyAiState
 import com.example.game.GamePhase
 import com.example.game.OffScreenIndicator
 import com.example.game.RadarBlip
@@ -51,21 +53,12 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 private const val SENSOR_AR_TAG = "Sensor3DArSceneView"
+private const val SENSOR_FLOOR_Y_M = -1.45f
 
-private class ActiveSensorUnit(
-    val id: Long,
-    val type: DroneType,
+private class ActiveSensorSurvivalUnit(
+    val agent: EnemyAiAgent,
     val rootContainer: Node,
-    val rig: Drone3DRig,
-    var worldX: Float,
-    var worldY: Float,
-    var worldZ: Float,
-    var hp: Int,
-    val bobPhase: Float,
-    var rotorAngle: Float = 0f,
-    var shootTimer: Float,
-    var chargeRatio: Float = 0f,
-    var hitFlashTimer: Float = 0f,
+    val rig: Creature3DRig,
 )
 
 private class ActiveSensorProjectile(
@@ -77,11 +70,10 @@ private class ActiveSensorProjectile(
     val vy: Float,
     val vz: Float,
     var life: Float,
-    val isEnemy: Boolean,
     val targetUnitId: Long? = null,
 )
 
-private class ActiveSensorFragment(
+private class ActiveSensorParticle(
     val node: Node,
     var x: Float,
     var y: Float,
@@ -96,10 +88,10 @@ private class ActiveSensorFragment(
 )
 
 private class SensorArRuntime {
-    val activeUnits = mutableListOf<ActiveSensorUnit>()
+    val activeUnits = mutableListOf<ActiveSensorSurvivalUnit>()
     val activePortals = mutableListOf<Node>()
     val activeProjectiles = mutableListOf<ActiveSensorProjectile>()
-    val activeFragments = mutableListOf<ActiveSensorFragment>()
+    val activeParticles = mutableListOf<ActiveSensorParticle>()
 
     var nextUnitId: Long = 1L
     var lastFrameNanos: Long = 0L
@@ -107,6 +99,7 @@ private class SensorArRuntime {
     var currentLockedId: Long? = null
     var currentLockedType: DroneType? = null
     var currentLockedDist: Float = 0f
+    var currentLockedState: String? = null
     var hasSpawnedInitialWave: Boolean = false
     var loggedError: Boolean = false
 
@@ -119,8 +112,8 @@ private class SensorArRuntime {
 /**
  * Full-screen real CameraX live video background + transparent Filament PBR 3D SceneView overlay,
  * driven directly by the phone's physical orientation sensors (360° aiming, zero drag/pan).
- * Activates automatically on phones where Google ARCore is not supported or unavailable so
- * every player can still fight real metallic 3D drones, bandits, and warriors in their space.
+ * Renders the exact same real animated GLB Zombies & realistic 3D Lions with full 7-state AI FSM
+ * and 2m / 5m / 10m persistent world-space coordinates on non-ARCore phones.
  */
 @Composable
 fun Sensor3DArSceneView(
@@ -145,10 +138,8 @@ fun Sensor3DArSceneView(
             .fillMaxSize()
             .background(DeepNavy),
     ) {
-        // Layer 1 (Z = -2): Real rear camera feed via CameraX SurfaceView
         LiveCameraXBackdrop(modifier = Modifier.fillMaxSize())
 
-        // Layer 2 (Z = -1): Transparent Filament PBR 3D SceneView driven by OrientationTracker
         TransparentFilament3DWorld(
             phase = phase,
             wave = wave,
@@ -244,7 +235,7 @@ private fun TransparentFilament3DWorld(
     val childNodes = rememberNodes()
 
     val factory = remember(context, engine, modelLoader, materialLoader) {
-        Drone3DFactory(context, engine, materialLoader, modelLoader)
+        Creature3DFactory(context, engine, materialLoader, modelLoader)
     }
     val runtime = remember { SensorArRuntime() }
 
@@ -259,8 +250,8 @@ private fun TransparentFilament3DWorld(
     val currentLon by rememberUpdatedState(playerLongitude)
     val currentCallbacks by rememberUpdatedState(callbacks)
 
-    LaunchedEffect(factory.hasGlbModel) {
-        currentCallbacks.onGlbStatus(factory.hasGlbModel)
+    LaunchedEffect(factory.hasAllRealModels) {
+        currentCallbacks.onGlbStatus(factory.hasAllRealModels)
     }
     LaunchedEffect(resetTriggerId) {
         if (resetTriggerId > 0L) runtime.pendingReset = true
@@ -282,91 +273,114 @@ private fun TransparentFilament3DWorld(
     }
 
     fun clearAllNodes() {
-        for (u in runtime.activeUnits) childNodes.remove(u.rootContainer)
+        for (u in runtime.activeUnits) {
+            factory.releaseRig(u.rig)
+            childNodes.remove(u.rootContainer)
+        }
         runtime.activeUnits.clear()
         for (p in runtime.activePortals) childNodes.remove(p)
         runtime.activePortals.clear()
         for (b in runtime.activeProjectiles) childNodes.remove(b.node)
         runtime.activeProjectiles.clear()
-        for (f in runtime.activeFragments) childNodes.remove(f.node)
-        runtime.activeFragments.clear()
+        for (f in runtime.activeParticles) childNodes.remove(f.node)
+        runtime.activeParticles.clear()
         runtime.currentLockedId = null
         runtime.currentLockedType = null
         runtime.currentLockedDist = 0f
+        runtime.currentLockedState = null
     }
 
-    fun spawnUnitAtWorld(type: DroneType, wx: Float, wy: Float, wz: Float) {
-        val container = Node(engine = engine).apply {
-            position = Position(wx, wy, wz)
+    fun livingEnemyCount(): Int = runtime.activeUnits.count { it.agent.isAlive }
+
+    fun spawnCreatureAtWorld(type: DroneType, wx: Float, wz: Float): Boolean {
+        if (livingEnemyCount() >= EnemyAiAgent.MAX_ACTIVE_ENEMIES) return false
+
+        var sx = wx
+        var sz = wz
+        val dist = sqrt(sx * sx + sz * sz)
+        if (dist < EnemyAiAgent.SPAWN_DIST_SHORT_M) {
+            val len = dist.coerceAtLeast(0.01f)
+            sx = (sx / len) * EnemyAiAgent.SPAWN_DIST_SHORT_M
+            sz = (sz / len) * EnemyAiAgent.SPAWN_DIST_SHORT_M
         }
-        val rig = factory.createUnitRig(type)
-        container.addChildNode(rig.rootNode)
+
+        val rig = factory.acquireRig(type) ?: return false
+        val yawToPlayer = Math.toDegrees(atan2((-sx).toDouble(), (-sz).toDouble())).toFloat()
+
+        val agent = EnemyAiAgent(
+            id = runtime.nextUnitId++,
+            type = type,
+            worldX = sx,
+            floorY = SENSOR_FLOOR_Y_M,
+            worldZ = sz,
+            facingYawDeg = yawToPlayer,
+            initialState = if (dist < 4.5f) EnemyAiState.PATROL else EnemyAiState.IDLE,
+        )
+
+        val container = Node(engine = engine).apply {
+            position = Position(sx, SENSOR_FLOOR_Y_M, sz)
+            rotation = Rotation(0f, yawToPlayer, 0f)
+            addChildNode(rig.rootNode)
+        }
         childNodes.add(container)
+
         runtime.activeUnits.add(
-            ActiveSensorUnit(
-                id = runtime.nextUnitId++,
-                type = type,
+            ActiveSensorSurvivalUnit(
+                agent = agent,
                 rootContainer = container,
                 rig = rig,
-                worldX = wx,
-                worldY = wy,
-                worldZ = wz,
-                hp = type.maxHp,
-                bobPhase = Random.nextFloat() * 6.28f,
-                shootTimer = type.shootCooldownSec * (0.75f + Random.nextFloat() * 0.55f),
             )
         )
+        return true
     }
 
     fun spawnSquadAround(headingDeg: Float, count: Int, waveNum: Int) {
         val baseRad = Math.toRadians(headingDeg.toDouble()).toFloat()
-        repeat(count) { idx ->
-            val type = when {
-                waveNum == 1 && idx == 0 -> DroneType.SCOUT
-                waveNum == 1 && idx == 1 -> DroneType.BANDIT
-                waveNum == 1 && idx == count - 1 -> DroneType.WARRIOR
-                else -> listOf(
-                    DroneType.SCOUT,
-                    DroneType.ASSAULT,
-                    DroneType.HEAVY,
-                    DroneType.BANDIT,
-                    DroneType.WARRIOR,
-                ).random()
+        val roomLeft = (EnemyAiAgent.MAX_ACTIVE_ENEMIES - livingEnemyCount()).coerceAtLeast(0)
+        val toSpawn = count.coerceAtMost(roomLeft)
+        val usedAnglesDeg = mutableListOf<Float>()
+
+        repeat(toSpawn) { idx ->
+            val type = EnemyAiAgent.chooseEnemyType(waveNum, idx)
+            val dist = EnemyAiAgent.spawnTierDistanceMeters(idx)
+
+            var az = when (idx) {
+                0 -> baseRad - 0.22f
+                1 -> baseRad + 0.30f
+                else -> baseRad + (Random.nextFloat() * 2f * PI.toFloat() - PI.toFloat())
             }
-            val spreadRad = if (idx < 2) {
-                if (idx == 0) -0.26f else 0.28f
-            } else {
-                Random.nextFloat() * 2f * PI.toFloat() - PI.toFloat()
+            repeat(6) {
+                val deg = Math.toDegrees(az.toDouble()).toFloat()
+                if (usedAnglesDeg.any { EnemyAiAgent.angleSeparationDeg(it, deg) < 32f }) {
+                    az += 0.65f
+                }
             }
-            val az = baseRad + spreadRad
-            val dist = 2.6f + Random.nextFloat() * 4.8f // 2.6m..7.4m
-            val heightY = if (type.isGroundUnit) {
-                -0.30f + Random.nextFloat() * 0.40f
-            } else {
-                0.10f + Random.nextFloat() * 0.90f
-            }
+            usedAnglesDeg.add(Math.toDegrees(az.toDouble()).toFloat())
+
             // Compass convention: 0° = North (-Z), +90° = East (+X)
-            spawnUnitAtWorld(
+            spawnCreatureAtWorld(
                 type = type,
                 wx = sin(az) * dist,
-                wy = heightY,
                 wz = -cos(az) * dist,
             )
         }
     }
 
-    fun spawnExplosion3D(wx: Float, wy: Float, wz: Float, type: DroneType) {
-        val accent = factory.materials.accentFor(type)
-        val count = if (type == DroneType.HEAVY || type == DroneType.WARRIOR) 18 else 12
+    fun spawnImpactBurst3D(wx: Float, wy: Float, wz: Float, isLethal: Boolean) {
+        val count = if (isLethal) 16 else 8
         repeat(count) { i ->
-            val node = factory.createFragmentNode(isBright = i % 2 == 0, accent = accent)
+            val node = factory.createImpactParticleNode(
+                isCrimson = i % 3 != 0,
+                isBright = i % 4 == 0,
+            )
             node.position = Position(wx, wy, wz)
             val theta = Random.nextFloat() * 2f * PI.toFloat()
-            val speed = 1.6f + Random.nextFloat() * 3.8f
-            val vy = 0.8f + Random.nextFloat() * 3.4f
+            val speed = if (isLethal) 1.4f + Random.nextFloat() * 2.8f else 0.9f + Random.nextFloat() * 1.9f
+            val vy = if (isLethal) 0.9f + Random.nextFloat() * 2.8f else 0.4f + Random.nextFloat() * 1.6f
+            val life = if (isLethal) 0.65f + Random.nextFloat() * 0.45f else 0.35f + Random.nextFloat() * 0.25f
             childNodes.add(node)
-            runtime.activeFragments.add(
-                ActiveSensorFragment(
+            runtime.activeParticles.add(
+                ActiveSensorParticle(
                     node = node,
                     x = wx,
                     y = wy,
@@ -376,28 +390,27 @@ private fun TransparentFilament3DWorld(
                     vz = sin(theta) * speed,
                     rx = Random.nextFloat() * 360f,
                     ry = Random.nextFloat() * 360f,
-                    life = 0.85f + Random.nextFloat() * 0.45f,
-                    maxLife = 1.3f,
+                    life = life,
+                    maxLife = life,
                 )
             )
         }
     }
 
-    fun launchProjectile3D(
+    fun launchTracerBolt3D(
         sx: Float,
         sy: Float,
         sz: Float,
         tx: Float,
         ty: Float,
         tz: Float,
-        isEnemy: Boolean,
         targetUnitId: Long? = null,
     ) {
         val dx = tx - sx
         val dy = ty - sy
         val dz = tz - sz
         val len = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.01f)
-        val speed = if (isEnemy) 7.5f else 18.0f
+        val speed = 22.0f
         val dirX = dx / len
         val dirY = dy / len
         val dirZ = dz / len
@@ -406,7 +419,7 @@ private fun TransparentFilament3DWorld(
             atan2(dirY.toDouble(), sqrt(dirX * dirX + dirZ * dirZ).toDouble())
         ).toFloat()
 
-        val node = factory.createLaserBoltNode(isEnemy).apply {
+        val node = factory.createTracerBoltNode().apply {
             position = Position(sx, sy, sz)
             rotation = Rotation(x = pitchAngleDeg, y = yawDeg, z = 0f)
         }
@@ -420,8 +433,7 @@ private fun TransparentFilament3DWorld(
                 vx = dirX * speed,
                 vy = dirY * speed,
                 vz = dirZ * speed,
-                life = (len / speed).coerceIn(0.08f, 1.4f),
-                isEnemy = isEnemy,
+                life = (len / speed).coerceIn(0.06f, 0.9f),
                 targetUnitId = targetUnitId,
             )
         )
@@ -465,7 +477,8 @@ private fun TransparentFilament3DWorld(
 
                 if (phaseNow == GamePhase.PLAYING && !runtime.hasSpawnedInitialWave) {
                     runtime.hasSpawnedInitialWave = true
-                    spawnSquadAround(azDeg, count = (4 + waveNow).coerceAtMost(8), waveNum = waveNow)
+                    val count = (3 + waveNow).coerceAtMost(EnemyAiAgent.MAX_ACTIVE_ENEMIES)
+                    spawnSquadAround(azDeg, count = count, waveNum = waveNow)
                 }
 
                 if (runtime.pendingExpandCount > 0) {
@@ -473,7 +486,7 @@ private fun TransparentFilament3DWorld(
                     runtime.pendingExpandCount = 0
                     if (phaseNow == GamePhase.PLAYING) {
                         repeat(calls.coerceAtMost(2)) {
-                            spawnSquadAround(azDeg, count = 4, waveNum = waveNow)
+                            spawnSquadAround(azDeg, count = 3, waveNum = waveNow)
                         }
                     }
                 }
@@ -482,26 +495,26 @@ private fun TransparentFilament3DWorld(
                 if (tap != null) {
                     runtime.pendingPlaceTap = null
                     if (phaseNow == GamePhase.PLAYING && deployNow) {
-                        val px = fwdX * 3.6f
-                        val pz = fwdZ * 3.6f
+                        val hLen = sqrt(fwdX * fwdX + fwdZ * fwdZ).coerceAtLeast(0.01f)
+                        val px = (fwdX / hLen) * 3.6f
+                        val pz = (fwdZ / hLen) * 3.6f
                         if (currentDeploySelection == DeploySelection.PORTAL) {
                             if (runtime.activePortals.size >= 6) {
                                 childNodes.remove(runtime.activePortals.removeAt(0))
                             }
                             val portalNode = factory.createPortalRingNode().apply {
-                                position = Position(px, -0.85f, pz)
+                                position = Position(px, SENSOR_FLOOR_Y_M, pz)
                             }
                             childNodes.add(portalNode)
                             runtime.activePortals.add(portalNode)
                         } else {
                             val type = when (currentDeploySelection) {
-                                DeploySelection.DRONE -> listOf(DroneType.SCOUT, DroneType.ASSAULT, DroneType.HEAVY).random()
-                                DeploySelection.BANDIT -> DroneType.BANDIT
-                                DeploySelection.WARRIOR -> DroneType.WARRIOR
-                                else -> DroneType.SCOUT
+                                DeploySelection.DRONE -> DroneType.ZOMBIE
+                                DeploySelection.BANDIT -> DroneType.LION
+                                DeploySelection.WARRIOR -> DroneType.ZOMBIE_BRUTE
+                                else -> DroneType.ZOMBIE
                             }
-                            val py = if (type.isGroundUnit) -0.15f else 0.40f
-                            spawnUnitAtWorld(type, px, py, pz)
+                            spawnCreatureAtWorld(type, px, pz)
                         }
                     }
                 }
@@ -510,23 +523,25 @@ private fun TransparentFilament3DWorld(
                     val shots = runtime.pendingFireCount
                     runtime.pendingFireCount = 0
                     if (phaseNow == GamePhase.PLAYING) {
-                        val sx = fwdX * 0.35f
-                        val sy = -0.18f + fwdY * 0.35f
-                        val sz = fwdZ * 0.35f
-                        val target = runtime.activeUnits.firstOrNull { it.id == runtime.currentLockedId }
+                        val sx = fwdX * 0.30f
+                        val sy = -0.18f + fwdY * 0.30f
+                        val sz = fwdZ * 0.30f
+                        val target = runtime.activeUnits.firstOrNull {
+                            it.agent.id == runtime.currentLockedId && it.agent.isAlive
+                        }
                         repeat(shots.coerceAtMost(3)) {
                             if (target != null) {
-                                launchProjectile3D(
+                                launchTracerBolt3D(
                                     sx = sx, sy = sy, sz = sz,
-                                    tx = target.worldX, ty = target.worldY, tz = target.worldZ,
-                                    isEnemy = false,
-                                    targetUnitId = target.id,
+                                    tx = target.agent.worldX,
+                                    ty = target.agent.floorY + target.rig.hitCenterHeightMeters,
+                                    tz = target.agent.worldZ,
+                                    targetUnitId = target.agent.id,
                                 )
                             } else {
-                                launchProjectile3D(
+                                launchTracerBolt3D(
                                     sx = sx, sy = sy, sz = sz,
-                                    tx = fwdX * 10f, ty = fwdY * 10f, tz = fwdZ * 10f,
-                                    isEnemy = false,
+                                    tx = fwdX * 12f, ty = fwdY * 12f, tz = fwdZ * 12f,
                                     targetUnitId = null,
                                 )
                             }
@@ -540,66 +555,52 @@ private fun TransparentFilament3DWorld(
                 val hRightX = -hFwdZ
                 val hRightZ = hFwdX
 
-                var bestLockUnit: ActiveSensorUnit? = null
+                var bestLockUnit: ActiveSensorSurvivalUnit? = null
                 var bestLockDist = Float.MAX_VALUE
+                var hasDangerAlert = false
                 val blips = mutableListOf<RadarBlip>()
                 val offScreen = mutableListOf<OffScreenIndicator>()
 
-                for (u in runtime.activeUnits) {
-                    u.rotorAngle = (u.rotorAngle + dt * (if (u.type == DroneType.SCOUT) 1400f else 980f)) % 360f
-                    for (rNode in u.rig.rotorNodes) {
-                        rNode.rotation = Rotation(x = 0f, y = u.rotorAngle, z = 0f)
+                val allowCombat = phaseNow == GamePhase.PLAYING && !deployNow && !mapNow
+                val unitIter = runtime.activeUnits.listIterator()
+                while (unitIter.hasNext()) {
+                    val u = unitIter.next()
+                    val agent = u.agent
+
+                    val tickRes = agent.tick(
+                        dt = dt,
+                        playerX = 0f,
+                        playerZ = 0f,
+                        allowCombatAttacks = allowCombat,
+                    )
+                    if (tickRes.didAttackPlayer && allowCombat) {
+                        currentCallbacks.onEnemyShotPlayer(tickRes.attackDamage)
+                    }
+                    if (tickRes.isReadyToDespawn) {
+                        factory.releaseRig(u.rig)
+                        childNodes.remove(u.rootContainer)
+                        unitIter.remove()
+                        continue
                     }
 
-                    val bobY = sin(runtime.elapsedSec * 2.4f + u.bobPhase) * 0.14f
-                    val bankZ = sin(runtime.elapsedSec * 1.8f + u.bobPhase) * 7f
-                    u.rig.rootNode.position = Position(0f, bobY, 0f)
+                    u.rootContainer.position = Position(agent.worldX, agent.floorY, agent.worldZ)
+                    u.rootContainer.rotation = Rotation(0f, agent.facingYawDeg, 0f)
+                    factory.applyRigAnimation(u.rig, agent, runtime.elapsedSec)
 
-                    val yawToPlayer = Math.toDegrees(
-                        atan2((-u.worldX).toDouble(), (-u.worldZ).toDouble())
-                    ).toFloat()
-                    u.rig.rootNode.rotation = Rotation(x = 0f, y = yawToPlayer, z = bankZ)
+                    if (!agent.isAlive) continue
 
-                    val dx = u.worldX
-                    val dy = u.worldY + bobY
-                    val dz = u.worldZ
+                    val dx = agent.worldX
+                    val dy = agent.floorY + u.rig.hitCenterHeightMeters
+                    val dz = agent.worldZ
                     val distMeters = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.1f)
 
-                    if (u.hitFlashTimer > 0f) {
-                        u.hitFlashTimer = (u.hitFlashTimer - dt).coerceAtLeast(0f)
-                        u.rig.eyeSphereNode?.materialInstance = factory.materials.sparkWhite
-                    } else if (u.chargeRatio > 0.35f) {
-                        u.rig.eyeSphereNode?.materialInstance = factory.materials.alertRed
-                    } else {
-                        u.rig.eyeSphereNode?.materialInstance = u.rig.baseEyeMaterial
-                    }
-
-                    if (phaseNow == GamePhase.PLAYING && !deployNow && !mapNow && u.type.canShoot) {
-                        u.shootTimer -= dt
-                        u.chargeRatio = if (u.shootTimer <= 1.25f) {
-                            ((1.25f - u.shootTimer) / 1.25f).coerceIn(0f, 1f)
-                        } else 0f
-                        if (u.shootTimer <= 0f) {
-                            u.shootTimer = u.type.shootCooldownSec
-                            u.chargeRatio = 0f
-                            launchProjectile3D(
-                                sx = dx, sy = dy, sz = dz,
-                                tx = 0f, ty = -0.15f, tz = 0f,
-                                isEnemy = true,
-                            )
-                            currentCallbacks.onEnemyShotPlayer(u.type.damage)
-                        }
+                    if (agent.state == EnemyAiState.ATTACK || (agent.state == EnemyAiState.CHASE && distMeters < 3.6f)) {
+                        hasDangerAlert = true
                     }
 
                     val projDot = dx * fwdX + dy * fwdY + dz * fwdZ
-                    val colliderRadius = when (u.type) {
-                        DroneType.SCOUT -> 0.56f
-                        DroneType.ASSAULT -> 0.64f
-                        DroneType.HEAVY -> 0.80f
-                        DroneType.BANDIT -> 0.68f
-                        DroneType.WARRIOR -> 0.76f
-                    }
-                    if (projDot > 0.2f) {
+                    val colliderRadius = u.rig.hitRadiusMeters + 0.18f
+                    if (projDot > 0.25f) {
                         val perpDistSq = (dx * dx + dy * dy + dz * dz) - (projDot * projDot)
                         if (perpDistSq <= colliderRadius * colliderRadius && distMeters < bestLockDist) {
                             bestLockDist = distMeters
@@ -613,21 +614,21 @@ private fun TransparentFilament3DWorld(
                         Math.toDegrees(atan2(rightDot.toDouble(), fwdDot.toDouble())).toFloat()
                     )
                     val horizDist = sqrt(dx * dx + dz * dz).coerceAtLeast(0.01f)
-                    val dronePitchDeg = Math.toDegrees(atan2(dy.toDouble(), horizDist.toDouble())).toFloat()
-                    val relPitchDeg = dronePitchDeg - ptDeg
+                    val enemyPitchDeg = Math.toDegrees(atan2(dy.toDouble(), horizDist.toDouble())).toFloat()
+                    val relPitchDeg = enemyPitchDeg - ptDeg
 
                     blips.add(
                         RadarBlip(
-                            id = u.id,
+                            id = agent.id,
                             latitude = currentLat,
                             longitude = currentLon,
                             bearingDeg = OrientationTracker.normalizeAzimuth360(azDeg + relAzDeg),
                             relativeAzimuthDeg = relAzDeg,
                             distanceMeters = distMeters,
-                            type = u.type,
-                            isCharging = u.chargeRatio > 0.35f,
+                            type = agent.type,
+                            isCharging = agent.isThreatening,
                             isAnchor = false,
-                            label = u.type.name,
+                            label = agent.type.displayNamePt,
                         )
                     )
 
@@ -637,16 +638,17 @@ private fun TransparentFilament3DWorld(
                                 deltaAzimuthDeg = relAzDeg,
                                 deltaPitchDeg = relPitchDeg,
                                 distanceMeters = distMeters,
-                                type = u.type,
-                                isCharging = u.chargeRatio > 0.35f,
+                                type = agent.type,
+                                isCharging = agent.isThreatening,
                             )
                         )
                     }
                 }
 
-                runtime.currentLockedId = bestLockUnit?.id
-                runtime.currentLockedType = bestLockUnit?.type
+                runtime.currentLockedId = bestLockUnit?.agent?.id
+                runtime.currentLockedType = bestLockUnit?.agent?.type
                 runtime.currentLockedDist = bestLockUnit?.let { bestLockDist } ?: 0f
+                runtime.currentLockedState = bestLockUnit?.agent?.state?.displayPt
 
                 val projIter = runtime.activeProjectiles.listIterator()
                 while (projIter.hasNext()) {
@@ -659,41 +661,38 @@ private fun TransparentFilament3DWorld(
                     if (p.life <= 0f) {
                         childNodes.remove(p.node)
                         projIter.remove()
-                        if (!p.isEnemy && p.targetUnitId != null) {
-                            val hitUnit = runtime.activeUnits.firstOrNull { it.id == p.targetUnitId }
+                        if (p.targetUnitId != null) {
+                            val hitUnit = runtime.activeUnits.firstOrNull {
+                                it.agent.id == p.targetUnitId && it.agent.isAlive
+                            }
                             if (hitUnit != null) {
-                                hitUnit.hp -= 1
-                                hitUnit.hitFlashTimer = 0.14f
-                                if (hitUnit.hp <= 0) {
-                                    spawnExplosion3D(hitUnit.worldX, hitUnit.worldY, hitUnit.worldZ, hitUnit.type)
-                                    childNodes.remove(hitUnit.rootContainer)
-                                    runtime.activeUnits.remove(hitUnit)
-                                    currentCallbacks.onUnitHit(hitUnit.id, hitUnit.type, destroyed = true)
-                                    if (runtime.activeUnits.isEmpty()) {
-                                        runtime.hasSpawnedInitialWave = false
-                                        currentCallbacks.onZoneCleared()
-                                    }
-                                } else {
-                                    currentCallbacks.onUnitHit(hitUnit.id, hitUnit.type, destroyed = false)
+                                val killed = hitUnit.agent.applyDamage(1, 0f, 0f)
+                                spawnImpactBurst3D(p.x, p.y, p.z, isLethal = killed)
+                                currentCallbacks.onUnitHit(hitUnit.agent.id, hitUnit.agent.type, destroyed = killed)
+                                if (killed && livingEnemyCount() == 0) {
+                                    runtime.hasSpawnedInitialWave = false
+                                    currentCallbacks.onZoneCleared()
                                 }
                             }
+                        } else {
+                            spawnImpactBurst3D(p.x, p.y, p.z, isLethal = false)
                         }
                     }
                 }
 
-                val fragIter = runtime.activeFragments.listIterator()
-                while (fragIter.hasNext()) {
-                    val f = fragIter.next()
-                    f.vy -= 6.5f * dt
+                val partIter = runtime.activeParticles.listIterator()
+                while (partIter.hasNext()) {
+                    val f = partIter.next()
+                    f.vy -= 7.2f * dt
                     f.x += f.vx * dt
                     f.y += f.vy * dt
                     f.z += f.vz * dt
-                    f.rx += 280f * dt
-                    f.ry += 220f * dt
+                    f.rx += 240f * dt
+                    f.ry += 190f * dt
                     f.life -= dt
                     if (f.life <= 0f) {
                         childNodes.remove(f.node)
-                        fragIter.remove()
+                        partIter.remove()
                     } else {
                         val scaleF = (f.life / f.maxLife).coerceIn(0.05f, 1f)
                         f.node.position = Position(f.x, f.y, f.z)
@@ -706,11 +705,13 @@ private fun TransparentFilament3DWorld(
                     ArFrameTelemetry(
                         isTracking = true,
                         isSensor3DMode = true,
-                        hasGlbModel = factory.hasGlbModel,
+                        hasGlbModel = factory.hasAllRealModels,
                         lockedUnitId = runtime.currentLockedId,
                         lockedUnitType = runtime.currentLockedType,
                         lockedDistanceMeters = runtime.currentLockedDist,
-                        activeUnitsCount = runtime.activeUnits.size,
+                        lockedEnemyState = runtime.currentLockedState,
+                        hasDangerAlert = hasDangerAlert,
+                        activeUnitsCount = livingEnemyCount(),
                         activeAnchorsCount = runtime.activePortals.size,
                         arBlips = blips,
                         offScreenIndicators = offScreen,

@@ -54,6 +54,10 @@ fun ArEdgeIndicatorsOverlay(
         for (item in state.offScreenIndicators.take(6)) {
             val color = when {
                 item.isCharging -> EnemyLaserRed
+                item.type == DroneType.ZOMBIE -> WarriorEmerald
+                item.type == DroneType.ZOMBIE_RUNNER -> DroneAssaultOrange
+                item.type == DroneType.ZOMBIE_BRUTE -> BanditMagenta
+                item.type == DroneType.LION -> DroneHeavyAmber
                 item.type == DroneType.SCOUT -> DroneScoutCyan
                 item.type == DroneType.ASSAULT -> DroneAssaultOrange
                 item.type == DroneType.BANDIT -> BanditMagenta
@@ -97,13 +101,18 @@ fun ArEdgeIndicatorsOverlay(
             )
         }
 
-        // Red damage edge vignette on hit or low shield
+        // Red damage/danger edge vignette on hit, enemy chasing/attacking close, or low shield
         val lowShieldPulse = if (state.shield in 1..30) {
             0.16f + 0.14f * ((sin(state.frameTick * 0.22f) + 1f) * 0.5f)
         } else {
             0f
         }
-        val dangerAlpha = (state.damageFlash * 0.62f + lowShieldPulse).coerceIn(0f, 0.72f)
+        val threatPulse = if (state.hasDangerAlert) {
+            0.12f + 0.16f * ((sin(state.frameTick * 0.30f) + 1f) * 0.5f)
+        } else {
+            0f
+        }
+        val dangerAlpha = (state.damageFlash * 0.62f + maxOf(lowShieldPulse, threatPulse)).coerceIn(0f, 0.72f)
         if (dangerAlpha > 0.01f) {
             drawRect(
                 brush = Brush.radialGradient(

@@ -472,11 +472,10 @@ private fun StartMenuOverlay(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    DroneLegendRow(DroneScoutCyan, stringResource(R.string.drone_scout_name), stringResource(R.string.drone_scout_info))
+                    DroneLegendRow(WarriorEmerald, stringResource(R.string.drone_scout_name), stringResource(R.string.drone_scout_info))
                     DroneLegendRow(DroneAssaultOrange, stringResource(R.string.drone_assault_name), stringResource(R.string.drone_assault_info))
-                    DroneLegendRow(DroneHeavyAmber, stringResource(R.string.drone_heavy_name), stringResource(R.string.drone_heavy_info))
-                    DroneLegendRow(BanditMagenta, stringResource(R.string.unit_bandit_name), stringResource(R.string.unit_bandit_info))
-                    DroneLegendRow(WarriorEmerald, stringResource(R.string.unit_warrior_name), stringResource(R.string.unit_warrior_info))
+                    DroneLegendRow(BanditMagenta, stringResource(R.string.drone_heavy_name), stringResource(R.string.drone_heavy_info))
+                    DroneLegendRow(DroneHeavyAmber, stringResource(R.string.unit_bandit_name), stringResource(R.string.unit_bandit_info))
                 }
             }
         }
